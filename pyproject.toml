@@ -28,10 +28,12 @@ extend-exclude = [".scratch", "docs/history", "prototypes/editable-vault-wayfind
 cache-dir = "tmp/ruff-cache"
 
 [tool.ruff.lint]
-extend-select = ["C901"]
+extend-select = ["C901", "S307", "S602", "T201", "T203"]
 
 [tool.ruff.lint.per-file-ignores]
-"!src/**" = ["C901"]
+"!src/**" = ["C901", "T201", "T203"]
+"src/brz2obsidian/cli.py" = ["T201"]
+"src/brz2obsidian/cli_review.py" = ["T201"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
