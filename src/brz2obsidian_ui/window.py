@@ -93,7 +93,7 @@ CHECK_LABELS = {
     "write_success": "write success during publication",
 }
 ASSETS = Path(__file__).with_name("assets")
-STYLE = Template("""
+_STYLE = Template("""
 QWidget {
     font-family: 'Segoe UI';
     font-size: 10pt;
@@ -194,6 +194,10 @@ QListWidget#reviewQueue::item:selected {
 }
 QListWidget#reviewQueue::item:hover:!selected { background: $hover; }
 """)
+
+
+def appearance_stylesheet(*, dark_mode: bool) -> str:
+    return _STYLE.substitute(DARK if dark_mode else LIGHT, assets=ASSETS.as_posix())
 
 
 def label(text="", name=None):
@@ -377,9 +381,7 @@ class MainWindow(QMainWindow):
     def _apply_appearance(self, dark_mode):
         scheme = Qt.ColorScheme.Dark if dark_mode else Qt.ColorScheme.Light
         QApplication.styleHints().setColorScheme(scheme)
-        self.setStyleSheet(
-            STYLE.substitute(DARK if dark_mode else LIGHT, assets=ASSETS.as_posix())
-        )
+        self.setStyleSheet(appearance_stylesheet(dark_mode=dark_mode))
 
     def _change_appearance(self, dark_mode):
         scroll_positions = [

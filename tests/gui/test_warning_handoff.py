@@ -111,7 +111,8 @@ def test_real_standalone_warning_carry_requires_explicit_warning_action(tmp_path
         window.parent_selected(parent.as_posix())
         until(app, lambda: window.snapshot.destination_validation is not None)
         assert action(window, "Convert with warnings").isEnabled()
-        assert not window.findChildren(QCheckBox)
+        switch = window.findChild(QCheckBox, "appearanceSwitch")
+        assert window.findChildren(QCheckBox) == [switch]
         assert [request.operation for request in requests] == [
             "inspect",
             "validate_destination",
