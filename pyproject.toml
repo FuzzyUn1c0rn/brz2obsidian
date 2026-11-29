@@ -10,7 +10,7 @@ requires-python = ">=3.14"
 dependencies = ["pydantic>=2.13,<3", "markdown-it-py>=4.2,<4.3", "PyYAML>=6.0.3,<7", "Pillow>=13,<14", "simplejpeg>=1.9,<2"]
 
 [project.optional-dependencies]
-dev = ["pytest>=9.1,<10", "pytest-xdist>=3.8,<3.9", "ruff>=0.17.5,<0.18", "coverage>=7.16,<8"]
+dev = ["pytest>=9.1,<10", "pytest-xdist>=3.8,<3.9", "ruff>=0.17.5,<0.18", "coverage>=7.16,<8", "mypy==2.4.1"]
 gui = ["PySide6==6.12.0"]
 
 [project.scripts]
@@ -37,6 +37,18 @@ extend-select = ["C901", "S307", "S602", "T201", "T203"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
+
+[tool.mypy]
+python_version = "3.14"
+mypy_path = "$MYPY_CONFIG_FILE_DIR/src"
+follow_imports = "silent"
+warn_return_any = true
+files = [
+    "src/brz2obsidian/application/wiring.py",
+    "src/brz2obsidian/application/workflow.py",
+    "src/brz2obsidian/contracts.py",
+    "tests/application/test_minimal_workflow.py",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -825,11 +825,12 @@ Record that approval and its scope in the issue and reference it in the pull
 request. This uses the existing GitHub account and issue/PR review process;
 GitHub does not distinguish human and agent actions made through that same account.
 
-Run the focused lint, formatting, and architecture checks used by GitHub Actions
+Run the focused repository rules and Workflow type check used by GitHub Actions
 from the checkout root.
 
 ```powershell
 .\.venv\Scripts\python.exe tools/check.py rules
+.\.venv\Scripts\python.exe -m mypy --config-file pyproject.toml
 ```
 
 The architecture check assigns all production Python files to known areas and
@@ -851,6 +852,7 @@ the run's check output.
 
 ```powershell
 .\.venv\Scripts\python.exe tools/check.py rules --environment base --base-ref $eventBase
+.\.venv\Scripts\python.exe -m mypy --config-file pyproject.toml
 ```
 
 The [runner contract](docs/testing.md#automated-check-runner) describes the

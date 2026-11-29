@@ -1,14 +1,19 @@
 # Resolved on Windows / CPython 3.14.10. Install only in the project .venv.
 # Project installation follows: python -m pip install --no-build-isolation -e ".[dev]"
 annotated-types==0.8.0
+ast-serialize==0.13.1
 colorama==0.4.6
 coverage==7.16.2
 execnet==2.1.2
 iniconfig==2.3.0
+librt==0.17.0
 markdown-it-py==4.2.0
 mdurl==0.1.2
+mypy==2.4.1
+mypy_extensions==1.2.0
 numpy==2.5.4
 packaging==26.3
+pathspec==1.1.1
 pillow==13.0.0
 pluggy==1.6.0
 pydantic==2.13.5
