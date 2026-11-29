@@ -47,7 +47,7 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
         app.processEvents()
         header = window.findChild(QWidget, "header")
         tabs = header.findChild(QTabBar)
-        switch = control(header, QAbstractButton, "Dark mode")
+        switch = control(header, QAbstractButton, "Switch to Dark mode")
         accessible = QAccessible.queryAccessibleInterface(switch)
         surround = window.findChild(QWidget, "surround")
         for index in (1, 2, 3, 0):
@@ -70,7 +70,8 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
         assert position > 0
         before = window.snapshot
 
-        assert switch.text() == "Dark mode"
+        assert switch.text() == "" and not switch.icon().isNull()
+        assert accessible.text(QAccessible.Text.Name) == "Switch to Dark mode"
         assert header.width() // 2 < switch.geometry().right() < header.width()
         assert switch.geometry().bottom() < tabs.geometry().top()
         assert not accessible.state().checked
@@ -79,6 +80,7 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
         QTest.mouseClick(switch, Qt.MouseButton.LeftButton)
         app.processEvents()
         assert accessible.state().checked
+        assert accessible.text(QAccessible.Text.Name) == "Switch to Light mode"
         assert surround.grab().toImage().pixelColor(2, 2).name() == "#0f0f0f"
         assert tabs.currentIndex() == 0 and window.snapshot == before
         assert scroll.value() == (scroll.maximum() if at_bottom else position)
@@ -91,6 +93,7 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
         app.processEvents()
         assert switch.hasFocus()
         assert not accessible.state().checked
+        assert accessible.text(QAccessible.Text.Name) == "Switch to Dark mode"
         assert surround.grab().toImage().pixelColor(2, 2).name() == "#f6f6f6"
         assert tabs.currentIndex() == 0 and window.snapshot == before
         assert scroll.value() == (scroll.maximum() if at_bottom else position)
@@ -137,7 +140,7 @@ def test_switch_keeps_active_inspection_and_completed_findings():
         window.submit(InspectCommand())
         until(app, lambda: running.is_set() and not tabs.isEnabled())
         active = window.snapshot
-        switch = control(window, QAbstractButton, "Dark mode")
+        switch = control(window, QAbstractButton, "Switch to Dark mode")
 
         assert switch.isEnabled() and switch.isVisible()
         assert "Inspecting archive" in window_text(window)
