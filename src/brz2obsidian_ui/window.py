@@ -8,12 +8,11 @@ from pathlib import Path
 from string import Template
 from time import monotonic
 
-from PySide6.QtCore import QDir, QEvent, QMimeData, Qt, QTimer, Signal
-from PySide6.QtGui import QPixmap, QTextOption
+from PySide6.QtCore import QDir, QEvent, QMimeData, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QPixmap, QTextOption
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
-    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -30,6 +29,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTabBar,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -165,19 +165,14 @@ QTabBar::tab:hover:enabled { background: $hover; }
 QTabBar::tab:selected { border-bottom: 3px solid $accent; color: $accent; font-weight: 600; }
 QTabBar::tab:disabled:!selected { color: $disabled_text; }
 QCheckBox:disabled { color: $disabled_text; }
-QCheckBox#appearanceSwitch {
-    background: $field;
-    border: 1px solid $field_border;
-    border-radius: 4px;
-    padding: 4px 8px;
-    spacing: 7px;
+QToolButton#appearanceSwitch {
+    background: $selection;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    padding: 0;
 }
-QCheckBox#appearanceSwitch:checked { background: $hover; }
-QCheckBox#appearanceSwitch:hover { background: $hover; border-color: $accent; }
-QCheckBox#appearanceSwitch:focus { border-color: $accent; }
-QCheckBox#appearanceSwitch::indicator { width: 24px; height: 14px; }
-QCheckBox#appearanceSwitch::indicator:unchecked { image: url("$assets/switch-off.svg"); }
-QCheckBox#appearanceSwitch::indicator:checked { image: url("$assets/switch-on.svg"); }
+QToolButton#appearanceSwitch:hover { background: $hover; border-color: $accent; }
+QToolButton#appearanceSwitch:focus { border: 2px solid $accent; }
 QScrollArea { border: none; }
 QListWidget#reviewQueue { background: $chrome; border: 2px solid transparent; padding: 2px; }
 QListWidget#reviewQueue:focus { border-color: $accent; }
@@ -382,6 +377,11 @@ class MainWindow(QMainWindow):
         scheme = Qt.ColorScheme.Dark if dark_mode else Qt.ColorScheme.Light
         QApplication.styleHints().setColorScheme(scheme)
         self.setStyleSheet(appearance_stylesheet(dark_mode=dark_mode))
+        icon = "appearance-sun.svg" if dark_mode else "appearance-moon.svg"
+        action = "Switch to Light mode" if dark_mode else "Switch to Dark mode"
+        self.appearance_switch.setIcon(QIcon(str(ASSETS / icon)))
+        self.appearance_switch.setAccessibleName(action)
+        self.appearance_switch.setToolTip(action)
 
     def _change_appearance(self, dark_mode):
         scroll_positions = [
@@ -408,8 +408,11 @@ class MainWindow(QMainWindow):
         top.setContentsMargins(26, 20, 26, 0)
         brand_row = QHBoxLayout()
         brand_row.addWidget(label("brz2obsidian", "brand"), 1)
-        self.appearance_switch = QCheckBox("Dark mode", objectName="appearanceSwitch")
-        self.appearance_switch.setAccessibleName("Dark mode")
+        self.appearance_switch = QToolButton(objectName="appearanceSwitch")
+        self.appearance_switch.setCheckable(True)
+        self.appearance_switch.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.appearance_switch.setFixedSize(32, 32)
+        self.appearance_switch.setIconSize(QSize(20, 20))
         self.appearance_switch.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         brand_row.addWidget(self.appearance_switch)
         top.addLayout(brand_row)

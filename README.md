@@ -92,10 +92,10 @@ it does not start another operation. If Windows prevents foreground activation,
 the taskbar/caption flashes and the existing window shows a brief message.
 Independent command-line commands remain available while the app is open.
 
-Use **Dark mode** in the shared header to switch the app between Light and
-Dark. The app starts in Light on the first launch and remembers your last
-choice when you close it. Windows supplies the appearance of file and folder
-pickers.
+Click the moon at the right of the shared header to switch to Dark, or the sun
+to switch back to Light. The app starts in Light on the first launch and
+remembers your last choice when you close it. Windows supplies the appearance of
+file and folder pickers.
 
 The app remembers the last output parent folder in
 `%LOCALAPPDATA%\brz2obsidian\preferences.json`. A new launch has no selected
