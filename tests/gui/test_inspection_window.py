@@ -1,15 +1,28 @@
 import os
 from pathlib import Path
+from threading import Event
 from time import monotonic
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication, QPlainTextEdit, QPushButton
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAccessible
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QApplication,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QTabBar,
+    QWidget,
+)
 
 from tests.gui.test_conversion_window import window_text
+from tests.gui.test_destination_window import control
 
 pytestmark = pytest.mark.gui
 
@@ -20,6 +33,132 @@ def until(app, condition):
         app.processEvents()
         if monotonic() > deadline:
             pytest.fail("GUI condition did not complete")
+
+
+@pytest.mark.parametrize("anchor", ("middle", "bottom"))
+def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
+    from brz2obsidian_ui.window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    try:
+        window.resize(window.minimumSize())
+        window.show()
+        app.processEvents()
+        header = window.findChild(QWidget, "header")
+        tabs = header.findChild(QTabBar)
+        switch = control(header, QAbstractButton, "Dark mode")
+        accessible = QAccessible.queryAccessibleInterface(switch)
+        surround = window.findChild(QWidget, "surround")
+        for index in (1, 2, 3, 0):
+            tabs.setCurrentIndex(index)
+            assert switch.isVisible() and switch.isEnabled()
+
+        edit = control(window, QLineEdit, "Vault name")
+        edit.setFocus()
+        QTest.keyClicks(edit, "Selected name")
+        until(app, lambda: window.snapshot.vault_name == "Selected name")
+        edit.setFocus()
+        edit.setSelection(0, 8)
+        app.processEvents()
+        scroll = next(
+            area for area in window.findChildren(QScrollArea) if area.isVisible()
+        ).verticalScrollBar()
+        at_bottom = anchor == "bottom"
+        scroll.setValue(scroll.maximum() if at_bottom else scroll.maximum() // 2)
+        position = scroll.value()
+        assert position > 0
+        before = window.snapshot
+
+        assert switch.text() == "Dark mode"
+        assert header.width() // 2 < switch.geometry().right() < header.width()
+        assert switch.geometry().bottom() < tabs.geometry().top()
+        assert not accessible.state().checked
+        assert surround.grab().toImage().pixelColor(2, 2).name() == "#f6f6f6"
+
+        QTest.mouseClick(switch, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        assert accessible.state().checked
+        assert surround.grab().toImage().pixelColor(2, 2).name() == "#0f0f0f"
+        assert tabs.currentIndex() == 0 and window.snapshot == before
+        assert scroll.value() == (scroll.maximum() if at_bottom else position)
+        assert edit.hasFocus() and edit.selectedText() == "Selected"
+
+        switch.setFocus(Qt.FocusReason.TabFocusReason)
+        app.processEvents()
+        scroll.setValue(scroll.maximum() if at_bottom else position)
+        QTest.keyClick(switch, Qt.Key.Key_Space)
+        app.processEvents()
+        assert switch.hasFocus()
+        assert not accessible.state().checked
+        assert surround.grab().toImage().pixelColor(2, 2).name() == "#f6f6f6"
+        assert tabs.currentIndex() == 0 and window.snapshot == before
+        assert scroll.value() == (scroll.maximum() if at_bottom else position)
+    finally:
+        window.shutdown()
+        window.hide()
+        window.deleteLater()
+
+
+def test_switch_keeps_active_inspection_and_completed_findings():
+    from brz2obsidian.application.contracts import (
+        InspectCommand,
+        SelectSource,
+        WorkerResponse,
+    )
+    from brz2obsidian.application.operations import inspect
+    from brz2obsidian.application.transport import Terminal
+    from brz2obsidian_ui.window import MainWindow
+
+    source = (Path(__file__).parents[1] / "fixtures/minimal.brz").absolute()
+    result = inspect(source)
+    running, release = Event(), Event()
+
+    class Supervisor:
+        def run(self, request):
+            running.set()
+            assert release.wait(10)
+            return Terminal(
+                phase="completed",
+                process_status=0,
+                response=WorkerResponse(
+                    request_id=request.request_id, operation="inspect", result=result
+                ),
+            )
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow(supervisor=Supervisor())
+    try:
+        window.show()
+        tabs = window.findChild(QTabBar)
+        tabs.setCurrentIndex(1)
+        window.submit(SelectSource(path_or_null=str(source)))
+        until(app, lambda: window.snapshot.source == str(source))
+        window.submit(InspectCommand())
+        until(app, lambda: running.is_set() and not tabs.isEnabled())
+        active = window.snapshot
+        switch = control(window, QAbstractButton, "Dark mode")
+
+        assert switch.isEnabled() and switch.isVisible()
+        assert "Inspecting archive" in window_text(window)
+        switch.click()
+        assert switch.isChecked() and window.snapshot == active
+        assert "Inspecting archive" in window_text(window)
+        release.set()
+        until(app, lambda: window.snapshot.reviewed is not None)
+        completed = window.snapshot
+        findings = window_text(window)
+        assert "Inspection completed" in findings
+
+        switch.click()
+        assert not switch.isChecked()
+        assert tabs.currentIndex() == 1 and window.snapshot == completed
+        assert window_text(window) == findings
+    finally:
+        release.set()
+        window.shutdown()
+        window.hide()
+        window.deleteLater()
 
 
 @pytest.mark.parametrize(

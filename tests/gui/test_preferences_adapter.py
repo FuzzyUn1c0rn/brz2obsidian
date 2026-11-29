@@ -123,3 +123,34 @@ def test_invalid_explicit_adapter_directory_never_reads_or_writes_cwd(
     assert loaded.parent is None and loaded.feedback
     assert saved.feedback
     assert tuple(tmp_path.iterdir()) == ()
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [b'{"appearance":"blue"}', b"[" * 2000 + b"]" * 2000],
+    ids=["unknown-mode", "excessive-nesting"],
+)
+def test_unusable_appearance_falls_back_to_light(tmp_path, invalid):
+    from brz2obsidian_ui.preferences import AppearancePreferences
+
+    path = tmp_path / "appearance.json"
+    path.write_bytes(invalid)
+    loaded = AppearancePreferences(tmp_path).load()
+    assert not loaded.dark_mode and loaded.feedback
+    assert path.read_bytes() == invalid
+
+
+def test_failed_appearance_save_preserves_previous_choice(tmp_path, monkeypatch):
+    from brz2obsidian_ui.preferences import AppearancePreferences
+
+    store = AppearancePreferences(tmp_path)
+    assert store.save(True) is None
+
+    def denied(*args):
+        raise PermissionError("PRIVATE_EXCEPTION_CANARY")
+
+    monkeypatch.setattr("os.replace", denied)
+    feedback = store.save(False)
+    assert feedback and "PRIVATE_EXCEPTION_CANARY" not in feedback
+    assert store.load().dark_mode
+    assert list(tmp_path.iterdir()) == [tmp_path / "appearance.json"]

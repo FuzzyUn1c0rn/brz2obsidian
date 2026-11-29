@@ -12,7 +12,7 @@ from PySide6.QtGui import QFontDatabase
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QStyleFactory
 
-from brz2obsidian_ui.window import STYLE, PathText
+from brz2obsidian_ui.window import PathText, appearance_stylesheet
 from brz2obsidian_ui.workbench import UpdateWorkbench
 
 pytestmark = pytest.mark.gui
@@ -24,7 +24,7 @@ def review_workbench():
     workbench = UpdateWorkbench(
         None, select=None, pick_source=None, pick_vault=None, path_widget=PathText
     )
-    workbench.setStyleSheet(STYLE)
+    workbench.setStyleSheet(appearance_stylesheet(dark_mode=False))
     try:
         yield app, workbench, workbench.findChild(QListWidget, "reviewQueue")
     finally:
