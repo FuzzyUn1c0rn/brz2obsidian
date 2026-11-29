@@ -8,7 +8,7 @@ from brz2obsidian.sources.thebrain.reader import BrzSourceModule
 from .workflow import SourceModuleBinding, Workflow
 
 
-def default_workflow():
+def default_workflow() -> Workflow:
     return Workflow(
         SourceModuleBinding(BrzSourceModule(), BRZ_POLICY),
         ObsidianRenderer(),

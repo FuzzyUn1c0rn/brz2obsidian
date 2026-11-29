@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -65,9 +66,16 @@ class Workflow:
         """Render an import using vault-aware planning arguments for this source."""
         return self._run("convert", source_ref, destination, placement=placement)
 
-    def _run(self, operation, source_ref, destination, *, placement=None):
+    def _run(
+        self,
+        operation: Literal["inspect", "convert"],
+        source_ref: object,
+        destination: object,
+        *,
+        placement=None,
+    ) -> RunResult:
         identity = counts = inspection = receipt = snapshot = None
-        issues = ()
+        issues: tuple[Issue, ...] = ()
         failures = []
         phase = "source"
 
@@ -185,7 +193,7 @@ class Workflow:
                 ),
             )
         issues = tuple(contextual_issue(issue, snapshot) for issue in issues)
-        outcome = (
+        outcome: Literal["clean", "warnings", "refused", "failed"] = (
             "failed"
             if "failed" in failures
             else "refused"

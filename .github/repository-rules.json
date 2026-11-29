@@ -10,6 +10,7 @@
         "tests/application/test_alternate_source.py::test_reusable_modules_import_only_inward_packages_including_initializers",
         "tests/application/test_alternate_source.py::test_production_modules_require_a_known_area",
         "tests/application/test_alternate_source.py::test_production_import_policy",
+        "tests/application/test_minimal_workflow.py::test_minimal_brain_inspects_then_converts_into_verified_home",
         "tests/application/test_ui_architecture.py::test_backend_and_worker_have_no_gui_import_routes",
         "tests/local_acceptance/test_driver.py::test_expected_fact_oracle_has_only_reviewed_imports",
         "tests/local_acceptance/test_driver.py::test_expected_fact_import_policy"

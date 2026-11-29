@@ -14,7 +14,7 @@ PROPERTIES = (
 )
 
 
-def make_archive(path, *, empty=False):
+def make_archive(path: Path, *, empty: bool = False) -> Path:
     with ZipFile(path, "w") as archive:
         for file in FIXTURE.rglob("*"):
             if file.is_file():
@@ -29,18 +29,22 @@ def make_archive(path, *, empty=False):
     return path
 
 
-def test_minimal_brain_inspects_then_converts_into_verified_home(tmp_path):
+def test_minimal_brain_inspects_then_converts_into_verified_home(tmp_path: Path) -> None:
     source = make_archive(tmp_path / "brain.brz")
     workflow = default_workflow()
     inspected = workflow.inspect(source)
     assert inspected.outcome == "clean"
     assert inspected.receipt is None
-    assert inspected.counts.planned_notes == 1
-    assert inspected.counts.actual_notes is None
+    counts = inspected.counts
+    assert counts is not None
+    assert counts.planned_notes == 1
+    assert counts.actual_notes is None
     destination = tmp_path / "vault"
     converted = workflow.convert(source, destination)
     assert converted.outcome == "clean"
-    assert converted.receipt.destination == str(destination.resolve())
+    receipt = converted.receipt
+    assert receipt is not None
+    assert receipt.destination == str(destination.resolve())
     assert (destination / "Home — Entry thought.md").read_bytes() == PROPERTIES + (
         b"# Entry thought\n\nAuthored body.\r\n\n"
         b"## Categories\n\n[[Categories.md|Browse categories]]\n"
