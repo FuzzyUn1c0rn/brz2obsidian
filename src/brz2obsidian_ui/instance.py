@@ -20,6 +20,9 @@ from threading import Event, Thread
 
 SW_RESTORE = 9
 FLASHW_ALL = 0x00000003
+_UNRESPONSIVE_OWNER_TIMEOUT = 2
+_ACTIVATION_REQUESTED = b"activation requested\n"
+_OWNER_CLOSING = b"owner closing\n"
 
 
 @dataclass(frozen=True)
@@ -94,7 +97,7 @@ class LocalInstance:
     """Claim one local UI, or request activation of the existing owner.
 
     ``on_activate`` runs on an outer thread and must marshal any Qt interaction.
-    It can decline an activation by returning False, allowing the caller to retry.
+    Returning False reports orderly shutdown while the owner holds the lock.
     An unavailable endpoint never authorizes another window while its lock is
     held. Tests use a separate root, never the real user's application directory.
     """
@@ -113,14 +116,18 @@ class LocalInstance:
             if self.directory is None:
                 raise OSError("User-local coordination unavailable")
             self.directory.mkdir(parents=True, exist_ok=True)
-            deadline = time.monotonic() + 2
+            unresponsive_deadline = time.monotonic() + _UNRESPONSIVE_OWNER_TIMEOUT
             while True:
                 if self._try_ownership():
                     self._register_endpoint()
                     return InstanceResult("primary")
-                if self._request_activation():
+                response = self._request_activation()
+                if response == _ACTIVATION_REQUESTED:
                     return InstanceResult("activation_requested")
-                if time.monotonic() >= deadline:
+                now = time.monotonic()
+                if response == _OWNER_CLOSING:
+                    unresponsive_deadline = now + _UNRESPONSIVE_OWNER_TIMEOUT
+                elif now >= unresponsive_deadline:
                     return InstanceResult(
                         "unavailable",
                         "Another app instance is starting or unavailable. Try opening it from the taskbar.",
@@ -170,7 +177,7 @@ class LocalInstance:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
-    def _request_activation(self):
+    def _request_activation(self) -> bytes | None:
         try:
             with (self.directory / "instance.json").open("rb") as stream:
                 registration = json.loads(stream.read(513))
@@ -181,16 +188,16 @@ class LocalInstance:
                 or not isinstance(registration["token"], str)
                 or len(registration["token"]) != 64
             ):
-                return False
+                return None
             with socket.create_connection(
                 ("127.0.0.1", registration["port"]), timeout=0.3
             ) as connection:
                 connection.sendall(
                     f"activate {registration['token']}\n".encode("ascii")
                 )
-                return connection.recv(32) == b"activation requested\n"
+                return connection.recv(32)
         except OSError, ValueError, TypeError, UnicodeError:
-            return False
+            return None
 
     def _serve(self):
         listener = self._socket
@@ -205,11 +212,13 @@ class LocalInstance:
                         if not chunk:
                             break
                         message.extend(chunk)
-                    if (
-                        message == f"activate {self._token}\n".encode("ascii")
-                        and self.on_activate() is not False
-                    ):
-                        connection.sendall(b"activation requested\n")
+                    if message == f"activate {self._token}\n".encode("ascii"):
+                        response = (
+                            _OWNER_CLOSING
+                            if self.on_activate() is False
+                            else _ACTIVATION_REQUESTED
+                        )
+                        connection.sendall(response)
             except OSError:
                 continue
 

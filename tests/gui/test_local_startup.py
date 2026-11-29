@@ -4,6 +4,7 @@ import socket
 from functools import partial
 from pathlib import Path
 from threading import Event, get_ident
+from time import monotonic
 
 import pytest
 
@@ -336,8 +337,13 @@ def test_appearance_relaunch_waits_for_the_final_queued_choice(tmp_path, monkeyp
 
         reopened.start()
         until(app, lambda: repeated_activation.is_set() or reopened.app.exited.is_set())
+        past_normal_retry = monotonic() + 2.5
+        until(
+            app, lambda: reopened.notice is not None or monotonic() >= past_normal_retry
+        )
         assert not reopened.app.exited.is_set()
         assert not old_window_activated.is_set()
+        assert reopened.notice is None
         assert reopened.window is None
         allow_save.set()
         until(app, lambda: reopened.window is not None)
