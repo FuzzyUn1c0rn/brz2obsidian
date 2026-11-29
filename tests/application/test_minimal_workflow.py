@@ -29,7 +29,9 @@ def make_archive(path: Path, *, empty: bool = False) -> Path:
     return path
 
 
-def test_minimal_brain_inspects_then_converts_into_verified_home(tmp_path: Path) -> None:
+def test_minimal_brain_inspects_then_converts_into_verified_home(
+    tmp_path: Path,
+) -> None:
     source = make_archive(tmp_path / "brain.brz")
     workflow = default_workflow()
     inspected = workflow.inspect(source)
