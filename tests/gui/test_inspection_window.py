@@ -35,7 +35,8 @@ def until(app, condition):
             pytest.fail("GUI condition did not complete")
 
 
-def test_shared_switch_changes_appearance_in_place_at_minimum_size():
+@pytest.mark.parametrize("anchor", ("middle", "bottom"))
+def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
     from brz2obsidian_ui.window import MainWindow
 
     app = QApplication.instance() or QApplication([])
@@ -63,7 +64,8 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size():
         scroll = next(
             area for area in window.findChildren(QScrollArea) if area.isVisible()
         ).verticalScrollBar()
-        scroll.setValue(scroll.maximum())
+        at_bottom = anchor == "bottom"
+        scroll.setValue(scroll.maximum() if at_bottom else scroll.maximum() // 2)
         position = scroll.value()
         assert position > 0
         before = window.snapshot
@@ -79,19 +81,19 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size():
         assert accessible.state().checked
         assert surround.grab().toImage().pixelColor(2, 2).name() == "#0f0f0f"
         assert tabs.currentIndex() == 0 and window.snapshot == before
-        assert scroll.value() == position
-
+        assert scroll.value() == (scroll.maximum() if at_bottom else position)
         assert edit.hasFocus() and edit.selectedText() == "Selected"
 
         switch.setFocus(Qt.FocusReason.TabFocusReason)
         app.processEvents()
+        scroll.setValue(scroll.maximum() if at_bottom else position)
         QTest.keyClick(switch, Qt.Key.Key_Space)
         app.processEvents()
         assert switch.hasFocus()
         assert not accessible.state().checked
         assert surround.grab().toImage().pixelColor(2, 2).name() == "#f6f6f6"
         assert tabs.currentIndex() == 0 and window.snapshot == before
-        assert scroll.value() == position
+        assert scroll.value() == (scroll.maximum() if at_bottom else position)
     finally:
         window.shutdown()
         window.hide()

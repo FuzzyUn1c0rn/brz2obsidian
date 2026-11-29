@@ -1,7 +1,7 @@
 """Off-thread local-launch lifecycle; callbacks marshal bounded Qt notifications."""
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from threading import Event, Lock
 
 from brz2obsidian_ui.instance import (
     LocalInstance,
@@ -29,6 +29,7 @@ class StartupCoordinator:
             max_workers=1, thread_name_prefix="ui-startup"
         )
         self._stopped = Event()
+        self._activation_lock = Lock()
         self._instance_factory = instance_factory
         self._activator_factory = activator_factory
         self._directory = directory
@@ -53,8 +54,11 @@ class StartupCoordinator:
             self.on_exit(result)
 
     def _requested(self):
-        if not self._stopped.is_set():
+        with self._activation_lock:
+            if self._stopped.is_set():
+                return False
             self._executor.submit(self._activate)
+            return True
 
     def window_ready(self, hwnd: int):
         # Capture winId on the Qt thread, pass only the integer to this executor.
@@ -66,6 +70,8 @@ class StartupCoordinator:
             self._activate()
 
     def _activate(self):
+        if self._stopped.is_set():
+            return
         if self._hwnd is None:
             self._pending_activation = True
             return
@@ -74,8 +80,12 @@ class StartupCoordinator:
         if result.feedback and not self._stopped.is_set():
             self.on_feedback(result)
 
+    def stop_accepting_activation(self):
+        with self._activation_lock:
+            self._stopped.set()
+
     def shutdown(self):
-        self._stopped.set()
+        self.stop_accepting_activation()
         self._executor.submit(self._close)
         self._executor.shutdown(wait=False)
 

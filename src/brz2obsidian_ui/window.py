@@ -8,7 +8,7 @@ from pathlib import Path
 from string import Template
 from time import monotonic
 
-from PySide6.QtCore import QDir, QMimeData, Qt, QTimer, Signal
+from PySide6.QtCore import QDir, QEvent, QMimeData, Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap, QTextOption
 from PySide6.QtWidgets import (
     QApplication,
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QScrollBar,
     QSizePolicy,
     QStackedWidget,
     QTabBar,
@@ -294,6 +295,7 @@ class MainWindow(QMainWindow):
     """Public injected UI seam: submit commands and observe presented snapshot."""
 
     appearance_changed = Signal(bool)
+    close_accepted = Signal()
     prepared = Signal(object)
     diagnostic_page_ready = Signal(object)
     diagnostic_action_ready = Signal(object)
@@ -380,7 +382,15 @@ class MainWindow(QMainWindow):
         )
 
     def _change_appearance(self, dark_mode):
+        scroll_positions = [
+            (bar, None if bar.value() == bar.maximum() else bar.value())
+            for bar in self.findChildren(QScrollBar)
+            if bar.minimum() < bar.maximum()
+        ]
         self._apply_appearance(dark_mode)
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        for bar, position in scroll_positions:
+            bar.setValue(bar.maximum() if position is None else position)
         self.appearance_changed.emit(dark_mode)
 
     def _build(self):
@@ -1824,6 +1834,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         if self._may_close:
+            self.close_accepted.emit()
             event.accept()
         else:
             event.ignore()

@@ -92,6 +92,7 @@ class LocalApplication(QObject):
             dark_mode=appearance.dark_mode,
         )
         self.window.appearance_changed.connect(self._remember_appearance)
+        self.window.close_accepted.connect(self.coordinator.stop_accepting_activation)
         if appearance.feedback:
             self._show_feedback(appearance.feedback, timeout=5000)
         self.window.runner.preferences = self.preferences

@@ -1,4 +1,6 @@
+import json
 import os
+import socket
 from functools import partial
 from pathlib import Path
 from threading import Event, get_ident
@@ -185,6 +187,9 @@ def test_fresh_launch_restores_parent_but_discards_populated_session_and_geometr
         def window_ready(self, hwnd):
             pass
 
+        def stop_accepting_activation(self):
+            pass
+
         def shutdown(self):
             pass
 
@@ -240,37 +245,31 @@ def test_fresh_launch_restores_parent_but_discards_populated_session_and_geometr
                 local.window.deleteLater()
 
 
-def test_appearance_survives_rapid_toggles_and_normal_close(tmp_path, monkeypatch):
+def test_appearance_relaunch_waits_for_the_final_queued_choice(tmp_path, monkeypatch):
     from brz2obsidian_ui.__main__ import LocalApplication
+    from brz2obsidian_ui.instance import InstanceResult, LocalInstance
     from brz2obsidian_ui.preferences import ParentPreferences, application_data
+    from brz2obsidian_ui.startup import StartupCoordinator
 
     class App(QObject):
         aboutToQuit = Signal()
 
-    class Coordinator:
-        def __init__(self, root, primary, exiting, feedback):
-            self.primary = primary
-            self.stopped = Event()
+        def __init__(self):
+            super().__init__()
+            self.exited = Event()
 
-        def begin(self):
-            self.primary()
-
-        def window_ready(self, hwnd):
-            pass
-
-        def shutdown(self):
-            self.stopped.set()
+        def quit(self):
+            self.exited.set()
 
     parent = str(tmp_path / "Remembered parent")
     directory = application_data()
     store = ParentPreferences(directory)
     assert store.save(parent).feedback is None
     preference = directory / "appearance.json"
-    first_save, allow_save = Event(), Event()
-    read_threads = set()
-    write_threads = set()
-    open_path = Path.open
-    replace = os.replace
+    first_save, allow_save, repeated_activation = Event(), Event(), Event()
+    read_threads, write_threads = set(), set()
+    open_path, replace, connect = Path.open, os.replace, socket.create_connection
+    activation_attempted, old_window_activated = Event(), Event()
 
     def observe_read(path, *args, **kwargs):
         if path == preference:
@@ -285,44 +284,80 @@ def test_appearance_survives_rapid_toggles_and_normal_close(tmp_path, monkeypatc
                 assert allow_save.wait(10)
         replace(source, destination)
 
+    def observe_activation(*args, **kwargs):
+        if activation_attempted.is_set():
+            repeated_activation.set()
+        activation_attempted.set()
+        return connect(*args, **kwargs)
+
     monkeypatch.setattr(Path, "open", observe_read)
     monkeypatch.setattr(os, "replace", delay_first_save)
+    monkeypatch.setattr(socket, "create_connection", observe_activation)
+
+    class Activator:
+        def activate(self, hwnd):
+            old_window_activated.set()
+            return InstanceResult("activated")
 
     app = QApplication.instance() or QApplication([])
-    previous_quit = app.quitOnLastWindowClosed()
-    app.setQuitOnLastWindowClosed(False)
+    coordinator = partial(
+        StartupCoordinator,
+        instance_factory=lambda root, callback: LocalInstance(
+            tmp_path / "instance", callback
+        ),
+        activator_factory=Activator,
+    )
+    launches = [
+        LocalApplication(App(), None, None, coordinator_factory=coordinator)
+        for _ in range(3)
+    ]
+    first, reopened, fresh = launches
+
+    def open_window(local, expected_dark):
+        local.start()
+        until(app, lambda: local.window is not None)
+        window = local.window
+        switch = control(window, QAbstractButton, "Dark mode")
+        assert window.isVisible() and switch.isChecked() is expected_dark
+        until(app, lambda: window.snapshot.parent == parent)
+        return switch
+
+    def close_window(local):
+        local.window.close()
+        until(app, lambda: not local.window.isVisible())
+        local.app.aboutToQuit.emit()
+
     try:
-        for initially_dark, changes in ((False, 3), (True, 1), (False, 0)):
-            app_lifecycle = App()
-            local = LocalApplication(
-                app_lifecycle, None, None, coordinator_factory=Coordinator
-            )
-            try:
-                local.start()
-                until(app, lambda local=local: local.window is not None)
-                window = local.window
-                switch = control(window, QAbstractButton, "Dark mode")
-                assert window.isVisible() and switch.isChecked() is initially_dark
-                until(app, lambda window=window: window.snapshot.parent == parent)
-                for _ in range(changes):
-                    switch.click()
-                window.close()
-                until(app, lambda window=window: not window.isVisible())
-                app_lifecycle.aboutToQuit.emit()
-                if changes == 3:
-                    until(app, first_save.is_set)
-                    assert not local.coordinator.stopped.is_set()
-                    allow_save.set()
-                until(app, local.coordinator.stopped.is_set)
-            finally:
-                allow_save.set()
-                local.shutdown(wait=True)
-                if local.window is not None:
-                    local.window.shutdown()
-                    local.window.hide()
-                    local.window.deleteLater()
+        first_switch = open_window(first, expected_dark=False)
+        for _ in range(4):
+            first_switch.click()
+        until(app, first_save.is_set)
+        close_window(first)
+
+        reopened.start()
+        until(app, lambda: repeated_activation.is_set() or reopened.app.exited.is_set())
+        assert not reopened.app.exited.is_set()
+        assert not old_window_activated.is_set()
+        assert reopened.window is None
+        allow_save.set()
+        until(app, lambda: reopened.window is not None)
+        reopened_switch = control(reopened.window, QAbstractButton, "Dark mode")
+        assert reopened.window.isVisible() and not reopened_switch.isChecked()
+        until(app, lambda: reopened.window.snapshot.parent == parent)
+        with open_path(preference, encoding="utf-8") as stream:
+            assert json.load(stream) == {"appearance": "light"}
+
+        reopened_switch.click()
+        close_window(reopened)
+        open_window(fresh, expected_dark=True)
         assert store.load().parent == parent
         assert read_threads and write_threads
         assert get_ident() not in read_threads | write_threads
     finally:
-        app.setQuitOnLastWindowClosed(previous_quit)
+        allow_save.set()
+        for local in reversed(launches):
+            local.shutdown(wait=True)
+            if local.window is not None:
+                local.window.shutdown()
+                local.window.hide()
+                local.window.deleteLater()
