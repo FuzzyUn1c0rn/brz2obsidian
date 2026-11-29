@@ -5,10 +5,11 @@ import sys
 from functools import partial
 from math import ceil
 from pathlib import Path
+from string import Template
 from time import monotonic
 
-from PySide6.QtCore import QDir, QMimeData, Qt, QTimer, Signal
-from PySide6.QtGui import QTextOption
+from PySide6.QtCore import QDir, QEvent, QMimeData, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QPixmap, QTextOption
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -23,11 +24,12 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QScrollBar,
     QSizePolicy,
     QStackedWidget,
-    QStyle,
     QTabBar,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -52,6 +54,7 @@ from brz2obsidian.application.runner import HostRunner
 from brz2obsidian.application.transport import Supervisor
 from brz2obsidian.application.update_context_contracts import UpdateContextBinding
 from brz2obsidian.application.update_history_contracts import HistoryContextBinding
+from brz2obsidian_ui.appearance import DARK, LIGHT
 from brz2obsidian_ui.platform_actions import CompletionActions, DiagnosticActions
 from brz2obsidian_ui.validation import api_configuration
 from brz2obsidian_ui.workbench import UpdateWorkbench
@@ -89,52 +92,90 @@ CHECK_LABELS = {
     "absolute_path_limit": "final 240 UTF-16-unit absolute paths",
     "write_success": "write success during publication",
 }
-STYLE = """
-QWidget { font-family: 'Segoe UI'; font-size: 10pt; color: #26302e; }
-.QWidget { background: #ffffff; }
-QMainWindow { background: #e9ece9; }
-QWidget#surround { background: #e9ece9; }
-QFrame#sheet { background: #ffffff; border: 1px solid #cbd4cc; border-radius: 8px; }
-QWidget#header, QWidget#footer { background: #f8faf7; }
-QLabel#brand { color: #4c6659; font-weight: 600; }
+ASSETS = Path(__file__).with_name("assets")
+_STYLE = Template("""
+QWidget {
+    font-family: 'Segoe UI';
+    font-size: 10pt;
+    color: $text;
+    selection-background-color: $accent;
+    selection-color: $on_accent;
+}
+.QWidget, QScrollArea { background: $sheet; }
+QMainWindow, QWidget#surround { background: $surround; }
+QFrame#sheet { background: $sheet; border: 1px solid $divider; border-radius: 8px; }
+QWidget#header, QWidget#footer, QStatusBar { background: $chrome; }
+QWidget#header { border-bottom: 1px solid $divider; }
+QWidget#footer { border-top: 1px solid $divider; }
+QFrame#divider { background: $divider; border: none; min-height: 1px; max-height: 1px; }
+QLabel#brand { color: $accent; font-weight: 600; }
 QLabel#heading { font-size: 19pt; font-weight: 600; }
 QLabel#sectionTitle { font-weight: 600; }
-QLabel#muted, QLabel#sourcePath { color: #63716c; }
-QLabel#sourcePath { font-family: Consolas; font-size: 9pt; }
-QTextEdit#sourcePath { font-family: Consolas; font-size: 9pt; color: #63716c; border: none; background: white; padding: 0; }
-QTextEdit#sourcePath:focus { background: #e8f0e8; }
-QTextEdit#recoveryGuidance { color: #63716c; border: none; background: white; padding: 0; }
-QTextEdit#recoveryGuidance:focus { background: #e8f0e8; }
-QTextEdit#findings { background: #f1f6f0; border: none; border-left: 3px solid #709580; padding: 12px; }
-QTextEdit#findings[severity='warning'] { background: #fff8e8; border-color: #bc923d; }
-QTextEdit#findings[severity='error'] { background: #fcf1ed; border-color: #b36a5c; }
-QTextEdit#findings:focus { border: 2px solid #315b4c; }
-QPushButton { background: #ffffff; border: 1px solid #cbd3cb; border-radius: 5px; padding: 8px 12px; }
-QPushButton:hover { background: #f0f4ef; border-color: #789283; }
-QPushButton:focus { border: 2px solid #315b4c; }
-QPushButton:disabled { color: #8a938d; background: #f1f3ef; }
-QPushButton#primary { background: #315b4c; color: white; font-weight: 600; }
-QPushButton#primary:disabled { background: #aebbb2; }
-QPushButton#diagnosticDisclosure { border: none; text-align: left; color: #486453; padding-left: 0; }
-QPushButton#diagnosticDisclosure:focus { border: 2px solid #315b4c; }
-QPlainTextEdit { background: #f4f6f2; border: 1px solid #e0e5de; font-family: Consolas; font-size: 9pt; }
-QPlainTextEdit:focus { border: 2px solid #315b4c; }
-QLabel:focus { background: #e8f0e8; }
-QLineEdit, QComboBox { background: white; border: 1px solid #cbd3cb; border-radius: 4px; padding: 8px; }
+QLabel#muted, QLabel#sourcePath, QTextEdit#sourcePath, QTextEdit#recoveryGuidance { color: $muted; }
+QLabel#sourcePath, QTextEdit#sourcePath { font-family: Consolas; font-size: 9pt; }
+QTextEdit#sourcePath, QTextEdit#recoveryGuidance { border: none; background: $sheet; padding: 0; }
+QTextEdit#sourcePath:focus, QTextEdit#recoveryGuidance:focus, QLabel:focus { background: $selection; }
+QTextEdit#findings {
+    background: $info;
+    border: 1px solid transparent;
+    border-left: 3px solid $info_line;
+    padding: 12px;
+}
+QTextEdit#findings[severity='warning'] { background: $warning; border-left-color: $warning_line; }
+QTextEdit#findings[severity='error'] { background: $error; border-left-color: $error_line; }
+QTextEdit#findings:focus { border-top-color: $accent; border-right-color: $accent; border-bottom-color: $accent; }
+QPushButton {
+    background: $field;
+    border: 1px solid $field_border;
+    border-radius: 5px;
+    padding: 8px 12px;
+}
+QPushButton:hover:enabled { background: $hover; border-color: $accent; }
+QPushButton:focus { border: 2px solid $accent; }
+QPushButton:disabled, QLineEdit:disabled, QComboBox:disabled {
+    color: $disabled_text;
+    background: $disabled;
+    border-color: $divider;
+}
+QPushButton#primary { background: $accent; color: $on_accent; border-color: $accent; font-weight: 600; }
+QPushButton#primary:hover:enabled { background: $accent_hover; border-color: $accent_hover; }
+QPushButton#primary:focus { border: 2px solid $text; }
+QPushButton#primary:disabled { color: $disabled_text; background: $disabled; border-color: $divider; }
+QPushButton#diagnosticDisclosure { border: none; text-align: left; color: $muted; background: transparent; padding-left: 0; }
+QPushButton#diagnosticDisclosure:hover:enabled { background: $hover; color: $text; }
+QPushButton#diagnosticDisclosure:focus { border: 2px solid $accent; }
+QPushButton#diagnosticDisclosure:disabled { color: $disabled_text; }
+QPlainTextEdit { background: $field; border: 1px solid $field_border; font-family: Consolas; font-size: 9pt; }
+QPlainTextEdit:focus { border: 2px solid $accent; }
+QLineEdit, QComboBox { background: $field; border: 1px solid $field_border; border-radius: 4px; padding: 8px; }
 QComboBox { padding-right: 32px; }
-QComboBox:hover { border-color: #789283; }
-QLineEdit:focus, QComboBox:focus { border: 2px solid #315b4c; }
-QComboBox:disabled { color: #8a938d; background: #f1f3ef; }
+QLineEdit:hover:enabled, QComboBox:hover:enabled { border-color: $accent; }
+QLineEdit:focus, QComboBox:focus { border: 2px solid $accent; }
 QComboBox::drop-down { border: none; width: 32px; }
-QComboBox::down-arrow { image: url("COMBO_CHEVRON"); width: 12px; height: 8px; }
-QLabel#fieldError { color: #984b3e; }
-QTabBar::tab { padding: 12px 13px; border-bottom: 3px solid transparent; color: #68776e; }
-QTabBar, QTabBar::tab { background: #f8faf7; }
-QTabBar:focus { border: 1px solid #315b4c; }
-QTabBar::tab:selected { border-bottom: 3px solid #315b4c; color: #254b3d; }
-QScrollArea { border: none; background: white; }
-QListWidget#reviewQueue { background: #f8faf7; border: 2px solid transparent; padding: 2px; }
-QListWidget#reviewQueue:focus { border-color: #315b4c; }
+QComboBox::down-arrow { image: url("$assets/chevron-down.svg"); width: 12px; height: 8px; }
+QComboBox QAbstractItemView { background: $field; border: 1px solid $field_border; }
+QMenu, QToolTip { background: $chrome; color: $text; border: 1px solid $field_border; }
+QMenu::item:selected:enabled { background: $accent; color: $on_accent; }
+QMenu::item:disabled { color: $disabled_text; }
+QLabel#fieldError { color: $error_text; }
+QTabBar::tab { padding: 12px 13px; border-bottom: 3px solid transparent; color: $muted; }
+QTabBar, QTabBar::tab { background: $chrome; }
+QTabBar:focus { border: 1px solid $accent; }
+QTabBar::tab:hover:enabled { background: $hover; }
+QTabBar::tab:selected { border-bottom: 3px solid $accent; color: $accent; font-weight: 600; }
+QTabBar::tab:disabled:!selected { color: $disabled_text; }
+QCheckBox:disabled { color: $disabled_text; }
+QToolButton#appearanceSwitch {
+    background: $selection;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    padding: 0;
+}
+QToolButton#appearanceSwitch:hover { background: $hover; border-color: $accent; }
+QToolButton#appearanceSwitch:focus { border: 2px solid $accent; }
+QScrollArea { border: none; }
+QListWidget#reviewQueue { background: $chrome; border: 2px solid transparent; padding: 2px; }
+QListWidget#reviewQueue:focus { border-color: $accent; }
 QListWidget#reviewQueue::item {
     /* Leave room for the frame, gutter and accent with a vertical scrollbar. */
     padding: 10px 3px 10px 2px;
@@ -142,14 +183,16 @@ QListWidget#reviewQueue::item {
     border-radius: 4px;
 }
 QListWidget#reviewQueue::item:selected {
-    background: #e8f0e8;
-    color: #254b3d;
-    border-left-color: #315b4c;
+    background: $selection;
+    color: $text;
+    border-left-color: $accent;
 }
-QListWidget#reviewQueue::item:hover:!selected { background: #f0f4ef; }
-""".replace(
-    "COMBO_CHEVRON", (Path(__file__).parent / "assets" / "chevron-down.svg").as_posix()
-)
+QListWidget#reviewQueue::item:hover:!selected { background: $hover; }
+""")
+
+
+def appearance_stylesheet(*, dark_mode: bool) -> str:
+    return _STYLE.substitute(DARK if dark_mode else LIGHT, assets=ASSETS.as_posix())
 
 
 def label(text="", name=None):
@@ -250,6 +293,8 @@ class Footer(QWidget):
 class MainWindow(QMainWindow):
     """Public injected UI seam: submit commands and observe presented snapshot."""
 
+    appearance_changed = Signal(bool)
+    close_accepted = Signal()
     prepared = Signal(object)
     diagnostic_page_ready = Signal(object)
     diagnostic_action_ready = Signal(object)
@@ -266,8 +311,9 @@ class MainWindow(QMainWindow):
         session=None,
         diagnostic_actions=None,
         completion_actions=None,
+        *,
+        dark_mode=False,
     ):
-        QApplication.styleHints().setColorScheme(Qt.ColorScheme.Light)
         super().__init__()
         self.setWindowTitle("brz2obsidian")
         self.resize(780, 820)
@@ -318,12 +364,36 @@ class MainWindow(QMainWindow):
             on_update_review=self.review_prepared.emit,
         )
         self._build()
-        self.setStyleSheet(STYLE)
+        self.appearance_switch.setChecked(dark_mode)
+        self.appearance_switch.toggled.connect(self._change_appearance)
+        self._apply_appearance(dark_mode)
         self._timer = QTimer(self)
         self._timer.setInterval(250)
         self._timer.timeout.connect(self._elapsed)
         self._timer.start()
         self._render()
+
+    def _apply_appearance(self, dark_mode):
+        scheme = Qt.ColorScheme.Dark if dark_mode else Qt.ColorScheme.Light
+        QApplication.styleHints().setColorScheme(scheme)
+        self.setStyleSheet(appearance_stylesheet(dark_mode=dark_mode))
+        icon = "appearance-sun.svg" if dark_mode else "appearance-moon.svg"
+        action = "Switch to Light mode" if dark_mode else "Switch to Dark mode"
+        self.appearance_switch.setIcon(QIcon(str(ASSETS / icon)))
+        self.appearance_switch.setAccessibleName(action)
+        self.appearance_switch.setToolTip(action)
+
+    def _change_appearance(self, dark_mode):
+        scroll_positions = [
+            (bar, None if bar.value() == bar.maximum() else bar.value())
+            for bar in self.findChildren(QScrollBar)
+            if bar.minimum() < bar.maximum()
+        ]
+        self._apply_appearance(dark_mode)
+        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        for bar, position in scroll_positions:
+            bar.setValue(bar.maximum() if position is None else position)
+        self.appearance_changed.emit(dark_mode)
 
     def _build(self):
         surround = QWidget(objectName="surround")
@@ -336,7 +406,16 @@ class MainWindow(QMainWindow):
         header = QWidget(objectName="header")
         top = QVBoxLayout(header)
         top.setContentsMargins(26, 20, 26, 0)
-        top.addWidget(label("brz2obsidian", "brand"))
+        brand_row = QHBoxLayout()
+        brand_row.addWidget(label("brz2obsidian", "brand"), 1)
+        self.appearance_switch = QToolButton(objectName="appearanceSwitch")
+        self.appearance_switch.setCheckable(True)
+        self.appearance_switch.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.appearance_switch.setFixedSize(32, 32)
+        self.appearance_switch.setIconSize(QSize(20, 20))
+        self.appearance_switch.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        brand_row.addWidget(self.appearance_switch)
+        top.addLayout(brand_row)
         self.heading = label("Convert", "heading")
         self.explanation = label(EXPLANATIONS[0], "muted")
         top.addWidget(self.heading)
@@ -363,9 +442,7 @@ class MainWindow(QMainWindow):
         body.addWidget(self.source_kind)
         source_row = QHBoxLayout()
         source_icon = QLabel()
-        source_icon.setPixmap(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon).pixmap(28, 32)
-        )
+        source_icon.setPixmap(QPixmap(str(ASSETS / "archive.svg")))
         source_row.addWidget(source_icon)
         source_text = QVBoxLayout()
         self.source_name = label("Choose a BRZ archive")
@@ -477,7 +554,7 @@ class MainWindow(QMainWindow):
         self.vault_error = label("", "fieldError")
         self.vault_error.setAccessibleName("Vault folder error")
         body.addWidget(self.vault_error)
-        divider = QFrame()
+        divider = QFrame(objectName="divider")
         divider.setFrameShape(QFrame.Shape.HLine)
         body.addWidget(divider)
         body.addWidget(label("Findings", "sectionTitle"))
@@ -542,7 +619,7 @@ class MainWindow(QMainWindow):
         self.destination_form = QWidget()
         destination = QVBoxLayout(self.destination_form)
         destination.setContentsMargins(0, 0, 0, 0)
-        divider = QFrame()
+        divider = QFrame(objectName="divider")
         divider.setFrameShape(QFrame.Shape.HLine)
         destination.addWidget(divider)
         destination.addWidget(label("Destination", "sectionTitle"))
@@ -628,7 +705,7 @@ class MainWindow(QMainWindow):
         self.published_panel = QWidget()
         published = QVBoxLayout(self.published_panel)
         published.setContentsMargins(0, 0, 0, 0)
-        divider = QFrame()
+        divider = QFrame(objectName="divider")
         divider.setFrameShape(QFrame.Shape.HLine)
         published.addWidget(divider)
         published.addWidget(label("Published vault", "sectionTitle"))
@@ -1762,6 +1839,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         if self._may_close:
+            self.close_accepted.emit()
             event.accept()
         else:
             event.ignore()

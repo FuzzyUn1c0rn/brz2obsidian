@@ -20,6 +20,9 @@ from threading import Event, Thread
 
 SW_RESTORE = 9
 FLASHW_ALL = 0x00000003
+_UNRESPONSIVE_OWNER_TIMEOUT = 2
+_ACTIVATION_REQUESTED = b"activation requested\n"
+_OWNER_CLOSING = b"owner closing\n"
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,7 @@ class LocalInstance:
     """Claim one local UI, or request activation of the existing owner.
 
     ``on_activate`` runs on an outer thread and must marshal any Qt interaction.
+    Returning False reports orderly shutdown while the owner holds the lock.
     An unavailable endpoint never authorizes another window while its lock is
     held. Tests use a separate root, never the real user's application directory.
     """
@@ -112,39 +116,23 @@ class LocalInstance:
             if self.directory is None:
                 raise OSError("User-local coordination unavailable")
             self.directory.mkdir(parents=True, exist_ok=True)
-            self._lock = (self.directory / "instance.lock").open("a+b")
-            if os.fstat(self._lock.fileno()).st_size == 0:
-                self._lock.write(b"\0")
-                self._lock.flush()
-            self._lock.seek(0)
-            try:
-                msvcrt.locking(self._lock.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError:
-                self._lock.close()
-                self._lock = None
-                return self._request_activation()
-            self.owns_endpoint = True
-            self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self._socket.bind(("127.0.0.1", 0))
-            self._socket.listen(8)
-            self._socket.settimeout(0.2)
-            Thread(target=self._serve, name="ui-activation", daemon=True).start()
-            registration = {
-                "port": self._socket.getsockname()[1],
-                "token": self._token,
-            }
-            temporary = None
-            try:
-                with tempfile.NamedTemporaryFile(
-                    mode="w", encoding="utf-8", dir=self.directory, delete=False
-                ) as stream:
-                    temporary = Path(stream.name)
-                    json.dump(registration, stream)
-                os.replace(temporary, self.directory / "instance.json")
-            finally:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
-            return InstanceResult("primary")
+            unresponsive_deadline = time.monotonic() + _UNRESPONSIVE_OWNER_TIMEOUT
+            while True:
+                if self._try_ownership():
+                    self._register_endpoint()
+                    return InstanceResult("primary")
+                response = self._request_activation()
+                if response == _ACTIVATION_REQUESTED:
+                    return InstanceResult("activation_requested")
+                now = time.monotonic()
+                if response == _OWNER_CLOSING:
+                    unresponsive_deadline = now + _UNRESPONSIVE_OWNER_TIMEOUT
+                elif now >= unresponsive_deadline:
+                    return InstanceResult(
+                        "unavailable",
+                        "Another app instance is starting or unavailable. Try opening it from the taskbar.",
+                    )
+                time.sleep(0.05)
         except OSError:
             self.close()
             return InstanceResult(
@@ -152,35 +140,64 @@ class LocalInstance:
                 "The app could not coordinate this launch. Close other app windows and try again.",
             )
 
-    def _request_activation(self):
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline:
-            try:
-                with (self.directory / "instance.json").open("rb") as stream:
-                    registration = json.loads(stream.read(513))
-                if (
-                    set(registration) != {"port", "token"}
-                    or type(registration["port"]) is not int
-                    or not 1 <= registration["port"] <= 65535
-                    or not isinstance(registration["token"], str)
-                    or len(registration["token"]) != 64
-                ):
-                    raise ValueError("Invalid endpoint")
-                with socket.create_connection(
-                    ("127.0.0.1", registration["port"]), timeout=0.3
-                ) as connection:
-                    connection.sendall(
-                        f"activate {registration['token']}\n".encode("ascii")
-                    )
-                    if connection.recv(32) == b"activation requested\n":
-                        return InstanceResult("activation_requested")
-            except OSError, ValueError, TypeError, UnicodeError:
-                pass
-            time.sleep(0.05)
-        return InstanceResult(
-            "unavailable",
-            "Another app instance is starting or unavailable. Try opening it from the taskbar.",
-        )
+    def _try_ownership(self):
+        self._lock = (self.directory / "instance.lock").open("a+b")
+        if os.fstat(self._lock.fileno()).st_size == 0:
+            self._lock.write(b"\0")
+            self._lock.flush()
+        self._lock.seek(0)
+        try:
+            msvcrt.locking(self._lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            self._lock.close()
+            self._lock = None
+            return False
+        self.owns_endpoint = True
+        return True
+
+    def _register_endpoint(self):
+        self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.listen(8)
+        self._socket.settimeout(0.2)
+        Thread(target=self._serve, name="ui-activation", daemon=True).start()
+        registration = {
+            "port": self._socket.getsockname()[1],
+            "token": self._token,
+        }
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=self.directory, delete=False
+            ) as stream:
+                temporary = Path(stream.name)
+                json.dump(registration, stream)
+            os.replace(temporary, self.directory / "instance.json")
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    def _request_activation(self) -> bytes | None:
+        try:
+            with (self.directory / "instance.json").open("rb") as stream:
+                registration = json.loads(stream.read(513))
+            if (
+                set(registration) != {"port", "token"}
+                or type(registration["port"]) is not int
+                or not 1 <= registration["port"] <= 65535
+                or not isinstance(registration["token"], str)
+                or len(registration["token"]) != 64
+            ):
+                return None
+            with socket.create_connection(
+                ("127.0.0.1", registration["port"]), timeout=0.3
+            ) as connection:
+                connection.sendall(
+                    f"activate {registration['token']}\n".encode("ascii")
+                )
+                return connection.recv(32)
+        except OSError, ValueError, TypeError, UnicodeError:
+            return None
 
     def _serve(self):
         listener = self._socket
@@ -196,8 +213,12 @@ class LocalInstance:
                             break
                         message.extend(chunk)
                     if message == f"activate {self._token}\n".encode("ascii"):
-                        self.on_activate()
-                        connection.sendall(b"activation requested\n")
+                        response = (
+                            _OWNER_CLOSING
+                            if self.on_activate() is False
+                            else _ACTIVATION_REQUESTED
+                        )
+                        connection.sendall(response)
             except OSError:
                 continue
 

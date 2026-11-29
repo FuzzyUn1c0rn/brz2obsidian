@@ -92,12 +92,17 @@ it does not start another operation. If Windows prevents foreground activation,
 the taskbar/caption flashes and the existing window shows a brief message.
 Independent command-line commands remain available while the app is open.
 
-Only the last output parent folder is remembered in
+Click the moon at the right of the shared header to switch to Dark, or the sun
+to switch back to Light. The app starts in Light on the first launch and
+remembers your last choice when you close it. Windows supplies the appearance of
+file and folder pickers.
+
+The app remembers the last output parent folder in
 `%LOCALAPPDATA%\brz2obsidian\preferences.json`. A new launch has no selected
 archive, reviewed inspection, result/check history, diagnostic log or saved window
-geometry. An unreadable preference leaves an empty usable form with a nonfatal
-message; choose the output folder again. A failed preference save preserves the
-current operation result and does not prevent further work.
+geometry. If the output-folder preference cannot be read, the app shows a
+message and you can choose the folder again. A failed preference save preserves
+the current operation result and does not prevent further work.
 
 This launcher uses this checkout's `.venv` and is not a standalone distribution.
 Moving the checkout or environment requires rebuilding. A missing environment

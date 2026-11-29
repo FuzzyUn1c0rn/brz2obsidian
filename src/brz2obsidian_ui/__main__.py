@@ -2,12 +2,17 @@
 
 import argparse
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from brz2obsidian_ui.preferences import ParentPreferences, application_data
+from brz2obsidian_ui.preferences import (
+    AppearancePreferences,
+    ParentPreferences,
+    application_data,
+)
 from brz2obsidian_ui.startup import StartupCoordinator
 from brz2obsidian_ui.window import MainWindow
 
@@ -16,6 +21,8 @@ class LocalApplication(QObject):
     """Qt notification boundary; only the owner constructs a migration window."""
 
     primary_ready = Signal()
+    appearance_ready = Signal(object)
+    appearance_save_failed = Signal(int, str)
     exit_ready = Signal(object)
     activation_feedback = Signal(object)
     preference_feedback = Signal(object)
@@ -40,7 +47,15 @@ class LocalApplication(QObject):
         self.preferences = (
             preferences if preferences is not None else ParentPreferences(directory)
         )
-        self.primary_ready.connect(self._show_primary)
+        self.appearance = AppearancePreferences(directory)
+        self._appearance_io = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="ui-appearance"
+        )
+        self._appearance_revision = 0
+        self._closing = False
+        self.primary_ready.connect(self._load_appearance)
+        self.appearance_ready.connect(self._show_primary)
+        self.appearance_save_failed.connect(self._appearance_feedback)
         self.exit_ready.connect(self._exit)
         self.activation_feedback.connect(self._activation_feedback)
         self.preference_feedback.connect(self._preference_feedback)
@@ -50,21 +65,58 @@ class LocalApplication(QObject):
             self.exit_ready.emit,
             self.activation_feedback.emit,
         )
-        app.aboutToQuit.connect(self.coordinator.shutdown)
+        app.aboutToQuit.connect(self.shutdown)
 
     def start(self):
         self.coordinator.begin()
 
-    def _show_primary(self):
+    def shutdown(self, *, wait=False):
+        if not self._closing:
+            self._closing = True
+            self._appearance_io.submit(self.coordinator.shutdown)
+        self._appearance_io.shutdown(wait=wait)
+
+    def _load_appearance(self):
+        if not self._closing:
+            self._appearance_io.submit(self._read_appearance)
+
+    def _read_appearance(self):
+        self.appearance_ready.emit(self.appearance.load())
+
+    def _show_primary(self, appearance):
+        if self._closing:
+            return
         self.window = self.window_factory(
-            interpreter=self.interpreter, source_root=self.source_root
+            interpreter=self.interpreter,
+            source_root=self.source_root,
+            dark_mode=appearance.dark_mode,
         )
+        self.window.appearance_changed.connect(self._remember_appearance)
+        self.window.close_accepted.connect(self.coordinator.stop_accepting_activation)
+        if appearance.feedback:
+            self._show_feedback(appearance.feedback, timeout=5000)
         self.window.runner.preferences = self.preferences
         self.window.runner.on_feedback = self.preference_feedback.emit
         self.window.prepared.connect(self._revision_changed)
         self.window.show()
         self.coordinator.window_ready(int(self.window.winId()))
         self.window.runner.restore_preferences()
+
+    def _remember_appearance(self, dark_mode):
+        self._appearance_revision += 1
+        self._appearance_io.submit(
+            self._save_appearance, dark_mode, self._appearance_revision
+        )
+
+    def _save_appearance(self, dark_mode, revision):
+        feedback = self.appearance.save(dark_mode)
+        if feedback:
+            self.appearance_save_failed.emit(revision, feedback)
+
+    def _appearance_feedback(self, revision, text):
+        if not self._closing and revision == self._appearance_revision:
+            self._feedback_revision = None
+            self._show_feedback(text, timeout=5000)
 
     def _exit(self, result):
         if result.feedback:
@@ -97,10 +149,10 @@ class LocalApplication(QObject):
             self.window.statusBar().clearMessage()
             self._feedback_revision = None
 
-    def _show_feedback(self, text):
+    def _show_feedback(self, text, timeout=0):
         status = self.window.statusBar()
         status.setAccessibleName("Application feedback")
-        status.showMessage(text[:256])
+        status.showMessage(text[:256], timeout)
 
 
 def main():
@@ -117,6 +169,7 @@ def main():
     status = app.exec()
     if local.window is not None:
         local.window.shutdown()
+    local.shutdown(wait=True)
     return status
 
 
