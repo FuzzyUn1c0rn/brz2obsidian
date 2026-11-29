@@ -1,4 +1,4 @@
-"""Parent-only local preferences. Call these file operations off the Qt thread."""
+"""Per-user desktop preferences. Call these file operations off the Qt thread."""
 
 import json
 import ntpath
@@ -34,6 +34,37 @@ def _absolute_directory(value: Path | str | None) -> Path | None:
     return path
 
 
+def _read_preference(directory: Path, name: str) -> object:
+    if directory.exists() and not directory.is_dir():
+        raise ValueError("Invalid preference directory")
+    with (directory / name).open("rb") as stream:
+        raw = stream.read(32769)
+    if len(raw) > 32768:
+        raise ValueError("Oversized preference")
+    return json.loads(raw.decode("utf-8"))
+
+
+def _write_preference(directory: Path, name: str, value: dict[str, str]) -> None:
+    temporary = None
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(value, ensure_ascii=False)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=directory, delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, directory / name)
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 @dataclass(frozen=True)
 class PreferenceResult:
     parent: str | None = None
@@ -41,7 +72,7 @@ class PreferenceResult:
 
 
 class ParentPreferences:
-    """The only persistent application preference is the last output parent."""
+    """Read and write the original output-folder preference format."""
 
     def __init__(self, directory: Path | None):
         self.directory = _absolute_directory(directory)
@@ -50,14 +81,7 @@ class ParentPreferences:
         if self.directory is None:
             return PreferenceResult(feedback="Output folder preference is unavailable.")
         try:
-            if self.directory.exists() and not self.directory.is_dir():
-                raise ValueError("Invalid preference directory")
-            path = self.directory / "preferences.json"
-            with path.open("rb") as stream:
-                raw = stream.read(32769)
-            if len(raw) > 32768:
-                raise ValueError("Oversized preference")
-            value = json.loads(raw.decode("utf-8"))
+            value = _read_preference(self.directory, "preferences.json")
             if (
                 not isinstance(value, dict)
                 or set(value) != {"output_parent"}
@@ -74,28 +98,59 @@ class ParentPreferences:
             )
 
     def save(self, parent: str) -> PreferenceResult:
-        temporary = None
         try:
             if self.directory is None or not Path(parent).is_absolute():
                 raise ValueError("Unavailable preference location")
-            self.directory.mkdir(parents=True, exist_ok=True)
-            payload = json.dumps({"output_parent": parent}, ensure_ascii=False)
-            with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=self.directory, delete=False
-            ) as stream:
-                temporary = Path(stream.name)
-                stream.write(payload)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.directory / "preferences.json")
+            _write_preference(
+                self.directory, "preferences.json", {"output_parent": parent}
+            )
             return PreferenceResult(parent=parent)
         except OSError, ValueError:
             return PreferenceResult(
                 feedback="The output folder could not be remembered for the next launch."
             )
-        finally:
-            if temporary is not None:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
+
+
+@dataclass(frozen=True)
+class AppearanceResult:
+    dark_mode: bool = False
+    feedback: str | None = None
+
+
+class AppearancePreferences:
+    def __init__(self, directory: Path | None):
+        self.directory = _absolute_directory(directory)
+
+    def load(self) -> AppearanceResult:
+        if self.directory is None:
+            return AppearanceResult(
+                feedback="The saved appearance is unavailable. Using Light mode."
+            )
+        try:
+            value = _read_preference(self.directory, "appearance.json")
+            if (
+                not isinstance(value, dict)
+                or set(value) != {"appearance"}
+                or value["appearance"] not in ("light", "dark")
+            ):
+                raise ValueError("Invalid appearance preference")
+            return AppearanceResult(dark_mode=value["appearance"] == "dark")
+        except FileNotFoundError:
+            return AppearanceResult()
+        except OSError, ValueError, RecursionError:
+            return AppearanceResult(
+                feedback="The saved appearance could not be read. Using Light mode."
+            )
+
+    def save(self, dark_mode: bool) -> str | None:
+        try:
+            if self.directory is None:
+                raise ValueError("Unavailable preference location")
+            _write_preference(
+                self.directory,
+                "appearance.json",
+                {"appearance": "dark" if dark_mode else "light"},
+            )
+        except OSError, ValueError:
+            return "The appearance could not be remembered for the next launch."
+        return None
