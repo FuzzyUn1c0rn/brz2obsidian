@@ -318,7 +318,8 @@ def test_appearance_relaunch_waits_for_the_final_queued_choice(tmp_path, monkeyp
         local.start()
         until(app, lambda: local.window is not None)
         window = local.window
-        switch = control(window, QAbstractButton, "Dark mode")
+        action = "Switch to Light mode" if expected_dark else "Switch to Dark mode"
+        switch = control(window, QAbstractButton, action)
         assert window.isVisible() and switch.isChecked() is expected_dark
         until(app, lambda: window.snapshot.parent == parent)
         return switch
@@ -347,7 +348,9 @@ def test_appearance_relaunch_waits_for_the_final_queued_choice(tmp_path, monkeyp
         assert reopened.window is None
         allow_save.set()
         until(app, lambda: reopened.window is not None)
-        reopened_switch = control(reopened.window, QAbstractButton, "Dark mode")
+        reopened_switch = control(
+            reopened.window, QAbstractButton, "Switch to Dark mode"
+        )
         assert reopened.window.isVisible() and not reopened_switch.isChecked()
         until(app, lambda: reopened.window.snapshot.parent == parent)
         with open_path(preference, encoding="utf-8") as stream:
