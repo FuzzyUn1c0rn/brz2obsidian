@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>brz2obsidian · Clean Architecture review</title>
+<style>
+:root{color-scheme:light;--paper:#f6f5ef;--ink:#172520;--muted:#506058;--line:#d5dbd1;--white:#fffefa;--dark:#162722;--mint:#a8e4c1;--amber:#f3d2a3;--rust:#9c3f2a;--green:#256348}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 "Segoe UI",system-ui,sans-serif}
+button,select{font:inherit}
+button{cursor:pointer}
+a{color:var(--green);text-underline-offset:.2em}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #b56824;outline-offset:3px}
+code,.mono{font: .88em ui-monospace,"Cascadia Mono",Consolas,monospace;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0}
+h1,h2{font-family:Georgia,"Times New Roman",serif;font-weight:400;line-height:1.04}
+h1{font-size:clamp(2.9rem,7vw,6.1rem);letter-spacing:-.065em}
+h2{font-size:clamp(2.1rem,4.6vw,4rem);letter-spacing:-.055em}
+h3{line-height:1.25}
+.wrap{width:min(1240px,calc(100% - 64px));margin-inline:auto}
+.top{border-bottom:1px solid var(--line)}
+.mast{min-height:63px;display:flex;gap:14px 28px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding-block:10px}
+.brand{display:flex;gap:.65em;align-items:center;font-weight:700}
+.brand:before{content:"";width:16px;height:16px;background:var(--green);border-radius:55% 55% 55% 0;transform:rotate(-45deg)}
+.mast nav{display:flex;gap:10px 22px;flex-wrap:wrap}
+.mast nav a{color:var(--muted);font-size:.88rem;text-decoration:none}
+.mast nav a:hover{text-decoration:underline}
+.intro{padding:48px 0 30px;display:grid;grid-template-columns:1fr auto;column-gap:28px;align-items:end}
+.intro h1,.intro .subtitle{grid-column:1}
+.subtitle{max-width:720px;margin-top:18px;font-size:clamp(1.05rem,1.8vw,1.29rem);color:var(--muted)}
+.snapshot{grid-column:2;grid-row:1 / span 2;align-self:end;border-left:1px solid var(--line);padding-left:19px;max-width:250px}
+.snapshot p+p{margin-top:5px}
+.eyebrow,.colhead,.priority{font-weight:700;font-size:.72rem;letter-spacing:.09em;text-transform:uppercase}
+.snapshot .eyebrow{color:var(--muted)}
+.section{padding:57px 0 0;scroll-margin-top:20px}
+.section>p{max-width:790px;color:var(--muted);margin:12px 0 21px}
+.map{background:var(--dark);color:#f5fbf5;border-radius:24px;overflow:hidden}
+.mapbar{display:flex;align-items:center;gap:14px 25px;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid #39534a;padding:15px 24px}
+.mapbar p,.map-foot,.detail p,.detail small{color:#bdccc4}
+.mapbar p{font-size:.87rem}
+.switch,.filters{display:flex;gap:6px;flex-wrap:wrap}
+.switch button,.filters button{padding:7px 13px;border:1px solid transparent;border-radius:7px;background:transparent;color:inherit;font-size:.85rem;font-weight:650}
+.switch button{border-color:#4c695e}
+.switch button[aria-pressed="true"]{background:var(--mint);color:#172b22;border-color:var(--mint)}
+.switch button:hover:not([aria-pressed="true"]){background:#2f4c40}
+.mapgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);min-height:439px}
+.rings{--ring-size:min(100%,416px);position:relative;align-self:center;width:var(--ring-size);aspect-ratio:1;margin:22px auto;isolation:isolate}
+.ring{position:absolute;inset:var(--inset);border-radius:50%;border:1px solid var(--rim);background:var(--fill)}
+.ring[data-layer="3"]{--inset:0%;--rim:#648577;--fill:#20382e}
+.ring[data-layer="2"]{--inset:11.5%;--rim:#80a29a;--fill:#28483e}
+.ring[data-layer="1"]{--inset:23%;--rim:#96b9a4;--fill:#345846}
+.ring[data-layer="0"]{--inset:34.5%;--rim:#a8e4c1;--fill:#466b51}
+.ring.is-active{border:2px solid #d1f4d7;box-shadow:0 0 0 3px #a8e4c135}
+.ring button{position:absolute;top:3%;left:50%;transform:translateX(-50%);width:max-content;max-width:103%;white-space:nowrap;color:#f8fff9;background:transparent;border:0;border-radius:7px;padding:5px 9px;font-size:clamp(.7rem,2vw,.95rem);font-weight:650}
+.ring button:hover,.ring button[aria-pressed="true"]{background:#e0f7e5;color:#172b22}
+.ring[data-layer="2"] button{top:4%}
+.ring[data-layer="1"] button{top:5%}
+.ring[data-layer="0"] button{top:50%;transform:translate(-50%,-50%)}
+.ring-hit{position:absolute;top:89%;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:clamp(.65rem,1.5vw,.82rem);color:#c2e8cf}
+.detail{border-left:1px solid #39534a;padding:31px 30px;align-content:center;min-height:100%}
+.detail h3,.flow-detail h3{font:1.65rem/1.18 Georgia,serif;color:#f5fbf5}
+.detail p{margin-top:10px}
+.module-list{margin:16px 0 0;padding:0;list-style:none}
+.module-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;padding:9px 0;border-top:1px solid #456051}
+.module-list small{grid-column:1 / -1;font-size:.8rem}
+.module-list .mono{color:var(--mint)}
+.map-foot{border-top:1px solid #39534a;padding:12px 24px;font-size:.83rem}
+.map a{color:var(--mint)}
+.flow-view{padding:25px;min-height:310px}
+.flowsteps{display:grid;grid-template-columns:repeat(var(--steps,6),minmax(0,1fr));gap:17px;margin:20px 0}
+.flowsteps button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:3px;position:relative;min-height:90px;padding:12px;background:#294238;color:#fff;border:1px solid #678275;border-radius:9px}
+.flowsteps button[aria-pressed="true"]{color:#15271e;background:var(--mint);border-color:var(--mint)}
+.flowsteps button:not(:last-child)::after{position:absolute;content:"→";right:-17px;top:30%;color:#e1eadf}
+.flowsteps .step-number{font-size:.72rem;letter-spacing:.07em}
+.flowsteps strong{overflow-wrap:anywhere}
+.flow-detail{padding:19px 0 2px;border-top:1px solid #526b5e}
+.flow-detail p{color:#bdccc4;margin:7px 0}
+.module-map{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:14px}
+.module-area,.seam-view{min-width:0;padding:17px 19px;background:var(--white);border:1px solid var(--line);border-radius:12px}
+.module-area h3,.seam-view h3{font-size:1.05rem;margin:0 0 10px}
+.module-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.module-node{display:grid;gap:3px;text-align:left;align-content:start;min-height:75px;background:#eaf1e8;border:1px solid #c8d9cc;border-radius:8px;color:var(--ink);padding:9px 11px;line-height:1.3}
+.module-node:first-child{grid-column:1/-1}
+.module-node strong{font-size:.95rem}
+.module-node small{font-size:.79rem;color:var(--muted)}
+.module-node[data-status="detail"]{background:#f9edda;border-color:#e8d3aa}
+.module-node[data-status="priority"]{background:#f9e1d7;border-color:#e3b7a4}
+.module-node[data-status="priority"] small{color:#78331f}
+.module-node:hover,.module-node.is-related,.module-node[aria-pressed="true"]{outline:2px solid #61766a;outline-offset:-2px}
+.module-node[data-status="priority"].is-related,.module-node[data-status="priority"][aria-pressed="true"]{outline-color:var(--rust)}
+.module-node:focus-visible{outline:3px solid #b56824;outline-offset:2px}
+.review-route{margin-top:13px;display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);gap:14px}
+.problem-routes{display:grid;gap:6px}
+.problem-edge{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:9px;align-items:center;text-align:left;width:100%;background:var(--white);border:1px solid var(--line);border-radius:7px;padding:8px 10px;color:var(--ink);font-size:.86rem;line-height:1.3}
+.problem-edge span:nth-child(2){font-size:1.12rem;color:var(--rust)}
+.problem-edge[aria-pressed="true"],.problem-edge:hover{background:#f9e1d7;border-color:#af654e}
+.route-caption{margin:10px 0 5px;color:var(--muted);font-size:.8rem}
+.seam-view h4{margin:12px 0 4px;font-size:.88rem}
+.seam-view p,.seam-view li{font-size:.86rem;color:var(--muted);overflow-wrap:anywhere}
+.seam-view .seam-status{margin-bottom:7px;color:var(--rust);font-size:.72rem}
+.seam-view ul{margin:10px 0 0;padding-left:19px}
+.seam-view a{font-size:.85rem}
+.module-foot{margin:12px 0 0;color:var(--muted);font-size:.83rem}
+.legend{display:flex;gap:8px 19px;flex-wrap:wrap;margin:14px 0;color:var(--muted);font-size:.84rem}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.swatch{display:inline-block;width:.9em;height:.9em;border-radius:3px;border:1px solid #b5c2b7}
+.swatch.out,.matrix .out{background:#f9d7c5;color:#652612}
+.swatch.in,.matrix .in{background:#d2e8d8;color:#1e4f35}
+.swatch.peer,.matrix .peer{background:#e4e8df;color:#36463a}
+.swatch.own,.matrix .own{background:#dbe0ee;color:#334567}
+.matrix-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(270px,1fr);gap:18px;align-items:start}
+.matrix-box,.matrix-detail{background:var(--white);border:1px solid var(--line);border-radius:12px}
+.matrix-box{overflow:auto;padding:12px}
+.matrix{width:100%;min-width:625px;border-collapse:separate;border-spacing:3px;font-size:.77rem}
+.matrix th{font-weight:650}
+.matrix thead th{height:105px;position:relative}
+.matrix thead th span{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap}
+.matrix thead th:first-child span{writing-mode:horizontal-tb;transform:none;white-space:normal}
+.matrix tbody th{text-align:left;white-space:nowrap;padding-right:5px}
+.matrix td{min-width:29px;text-align:center}
+.matrix td button{border:1px solid transparent;width:100%;min-height:29px;border-radius:4px;padding:1px;font-size:.78rem;font-variant-numeric:tabular-nums}
+.matrix td button:hover,.matrix td button[aria-pressed="true"]{border-color:currentColor;font-weight:750}
+.matrix td button[aria-pressed="true"]{box-shadow:0 0 0 1px currentColor inset}
+.matrix td.empty{color:#9ca79f}
+.matrix-detail{min-width:0;padding:20px;overflow-wrap:anywhere}
+.matrix-detail>p{margin:8px 0;color:var(--muted);font-size:.9rem}
+.reverse{margin-bottom:4px;border:1px solid var(--line);border-radius:6px;background:#e8eee5;color:var(--ink);padding:5px 9px;font-size:.82rem}
+.reverse:hover{border-color:var(--green)}
+.evidence-list{list-style:none;padding:0;margin:7px 0 0;max-height:340px;overflow:auto}
+.evidence-list li{padding:8px 0;border-top:1px solid var(--line)}
+.evidence-list code{display:block;color:var(--muted);font-size:.78rem}
+.evidence-list a{font-size:.82rem}
+details summary{cursor:pointer;font-weight:650}
+.method{margin-top:15px;padding:10px 0;color:var(--muted)}
+.method p{margin:8px 0;max-width:900px;overflow-wrap:anywhere}
+.filters{margin:14px 0}
+.filters button{background:var(--white);border-color:var(--line)}
+.filters button[aria-pressed="true"]{background:var(--dark);color:#fff;border-color:var(--dark)}
+.findings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.finding{background:var(--white);border:1px solid var(--line);border-radius:13px;padding:22px;scroll-margin-top:20px}
+.finding[hidden]{display:none}
+.finding h3{margin:7px 0 10px;font-size:1.3rem}
+.finding p{margin:7px 0;color:var(--muted)}
+.finding .priority{color:var(--rust)}
+.finding[data-kind="tradeoff"] .priority{color:#695018}
+.finding[data-kind="aligned"] .priority{color:var(--green)}
+.finding summary{margin-top:13px;font-size:.88rem}
+.sources{font-size:.85rem;padding-left:19px}
+.sources li{margin-top:4px}
+.action-list{list-style:none;counter-reset:action;margin:20px 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.action-list li{counter-increment:action;border-top:3px solid #608976;background:#e8eee5;padding:15px 17px;border-radius:0 0 10px 10px}
+.action-list h3::before{content:counter(action) ". ";color:var(--green)}
+.action-list p{margin:8px 0 0;color:var(--muted)}
+.foot{margin-top:52px;border-top:1px solid var(--line);padding:20px 0 36px;color:var(--muted);font-size:.87rem}
+[hidden]{display:none!important}
+@media(max-width:1000px){.matrix-grid{grid-template-columns:minmax(0,1fr)}.matrix-box{max-width:100%}}
+@media(max-width:740px){.wrap{width:calc(100% - 30px)}.intro{grid-template-columns:1fr;padding-top:32px}.snapshot{grid-column:1;grid-row:auto;margin-top:17px}.mapgrid{grid-template-columns:1fr}.rings{width:min(94%,386px);margin:18px auto}.detail{border:0;border-top:1px solid #39534a;padding:23px}.mapbar,.map-foot,.flow-view{padding-inline:15px}.section{padding-top:43px}.findings,.action-list{grid-template-columns:1fr}.finding{padding:17px}.flowsteps{grid-template-columns:repeat(3,minmax(0,1fr))}.flowsteps button:nth-child(3)::after{display:none}}
+@media(max-width:740px){.module-map,.review-route{grid-template-columns:1fr}.module-area,.seam-view{padding:14px}.module-node{min-height:69px}}
+@media(max-width:480px){.flowsteps{grid-template-columns:1fr;gap:9px}.flowsteps button{min-height:0}.flowsteps button:not(:last-child)::after{display:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{.wrap{width:100%}.map,.map *{print-color-adjust:exact}.top,.filters{display:none}.finding,.action-list li{break-inside:avoid}.matrix-box{overflow:visible}.matrix{min-width:0}.finding[hidden]{display:block!important}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap mast">
+  <div class="brand">brz2obsidian</div>
+  <nav aria-label="Report sections"><a href="#map">Layer map</a><a href="#modules">Deep modules</a><a href="#imports">Imports</a><a href="#findings">Findings</a><a href="#repairs">Repair order</a></nav>
+</div></header>
+<main class="wrap">
+  <div class="intro">
+    <h1>Clean Architecture review</h1>
+    <p class="subtitle">The migration core has strong source isolation. Editable-vault review and Git publication share implementation details in both directions.</p>
+    <div class="snapshot"><p class="eyebrow">Import assessment checkout</p><p id="snapshot"></p><p id="scope" class="mono"></p></div>
+  </div>
+  <section id="map" class="map" aria-label="Architecture layer map and runtime flows">
+    <div class="mapbar">
+      <div class="switch" aria-label="Architecture view">
+        <button type="button" data-view="layers" aria-pressed="true">Layer map</button>
+        <button type="button" data-view="convert" aria-pressed="false">Fresh conversion</button>
+        <button type="button" data-view="apply" aria-pressed="false">Apply reviewed update</button>
+      </div>
+      <p id="map-mode">Clean Architecture · repository mapping</p>
+    </div>
+    <div class="mapgrid" id="layers">
+      <div class="rings" aria-label="Select a Clean Architecture layer">
+        <div class="ring" data-layer="3"><button type="button" aria-pressed="false">Frameworks &amp; drivers</button></div>
+        <div class="ring" data-layer="2"><button type="button" aria-pressed="false">Interface adapters</button></div>
+        <div class="ring" data-layer="1"><button type="button" aria-pressed="false">Use cases</button></div>
+        <div class="ring" data-layer="0"><button type="button" aria-pressed="false">Entities &amp; rules</button></div>
+        <span class="ring-hit" aria-hidden="true">↑ Source dependencies point inward</span>
+      </div>
+      <div class="detail" id="layer-detail" aria-live="polite"></div>
+    </div>
+    <div class="flow-view" id="runtime" hidden>
+      <div class="switch" id="flow-options" aria-label="Runtime path"></div>
+      <div class="flowsteps" id="flow-steps" aria-label="Runtime steps"></div>
+      <div id="flow-detail" class="flow-detail" aria-live="polite"></div>
+    </div>
+    <p class="map-foot" id="map-foot">Martin’s circles describe roles. This mapping assigns each file a primary role, including when a package contains several roles. <a href="https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html">Robert C. Martin, The Clean Architecture</a></p>
+  </section>
+  <section id="modules" class="section" aria-labelledby="module-title">
+    <h2 id="module-title">Deep module map</h2>
+    <p>Each module should hide the work behind the operation a caller needs. Select a module to see its proposed interface, or a problem path to see which implementation details cross between modules today.</p>
+    <div class="module-map">
+      <div class="module-area"><h3>Fresh vault</h3><div class="module-buttons" id="module-fresh"></div></div>
+      <div class="module-area"><h3>Editable vault</h3><div class="module-buttons" id="module-editable"></div></div>
+    </div>
+    <div class="review-route">
+      <div class="seam-view">
+        <h3>Problem paths</h3>
+        <div class="problem-routes" id="module-problems" aria-label="Coupling between modules"></div>
+        <p class="route-caption">Arrows point from the caller to the details it uses. Planning’s Obsidian dependency appears in paths and rules.</p>
+      </div>
+      <div class="seam-view" id="module-detail" aria-live="polite"></div>
+    </div>
+    <p class="module-foot">Proposed ownership based on <a id="module-revision"></a>.</p>
+  </section>
+  <section id="imports" class="section" aria-labelledby="import-title">
+    <h2 id="import-title">Source dependencies</h2>
+    <p>Read from row to column. Select a cell to see the import statements and their scope. Orange cells flag outward movement under this mapping. The findings below evaluate whether the movement couples policy to a mechanism.</p>
+    <div class="legend"><span><i class="swatch in"></i> Inward</span><span><i class="swatch out"></i> Outward</span><span><i class="swatch peer"></i> Same layer</span><span><i class="swatch own"></i> Within group</span></div>
+    <div class="matrix-grid">
+      <div class="matrix-box" tabindex="0" aria-label="Scrollable dependency matrix"><table class="matrix" id="matrix"></table></div>
+      <div class="matrix-detail" id="matrix-detail"><h3 id="edge-title" aria-live="polite"></h3><p id="edge-description"></p><button type="button" id="reverse" class="reverse" hidden>Inspect reverse dependency</button><ul class="evidence-list" id="edge-list" tabindex="0" aria-label="Import evidence"></ul></div>
+    </div>
+    <details class="method"><summary>Inventory and limits</summary>
+      <p id="method-count"></p>
+      <p>The index parses tracked production Python at the assessed revision. It resolves relative imports and recognized literal dynamic imports with the repository’s import resolver. It counts one site per source file, line and named module. Imports identify the module named at the call site, so a package re-export can appear as a separate edge in its initializer. Same-group imports are included. Indirect loads, nonliteral dynamic imports, external packages and runtime calls are outside these counts. The scope labels indicate syntax and do not assert that a statement ran.</p>
+      <p>Group assignments reflect a Clean Architecture reading of current responsibilities. In particular, <code>application.wiring</code> is composition and several other <code>application/</code> files are host or transport code. Some files mix use-case logic and adapter work. The matrix marks their primary role and the findings explain consequential exceptions.</p>
+      <p id="outside"></p>
+    </details>
+  </section>
+  <section id="findings" class="section" aria-labelledby="findings-title">
+    <h2 id="findings-title">Architecture findings</h2>
+    <p>The review applies Martin’s source Dependency Rule, examines who owns data at each seam, and checks which policies can be exercised independently. Priorities follow change impact and the cost of safely isolating the behavior.</p>
+    <div class="filters" aria-label="Filter findings">
+      <button type="button" data-filter="all" aria-pressed="true">All</button>
+      <button type="button" data-filter="violation" aria-pressed="false">Violations</button>
+      <button type="button" data-filter="risk" aria-pressed="false">Design risks</button>
+      <button type="button" data-filter="tradeoff" aria-pressed="false">Tradeoffs</button>
+      <button type="button" data-filter="aligned" aria-pressed="false">Alignment</button>
+    </div>
+    <div class="findings" id="finding-list"></div>
+  </section>
+  <section id="repairs" class="section" aria-labelledby="repair-title">
+    <h2 id="repair-title">Suggested repair order</h2>
+    <ol class="action-list">
+      <li><h3>Close the private Git route</h3><p>Give retained collection-review lookup one history-owned operation. Verify missing, stale and mismatched locators and preserve exact source identity and retained bytes. <a href="#private-git" data-find>See finding</a></p></li>
+      <li><h3>Untangle review storage</h3><p>Separate stored field encoding and lookup from review ownership, then isolate backing access. Check live revalidation under the publication lease and the review work and storage budgets. <a href="#review-cycle" data-find>See finding</a></p></li>
+      <li><h3>Move Obsidian details to their owner</h3><p>Start with the Bases warning and artifact reservation catalog. Preserve collision decisions, exact output bytes, review inspection and retained format replay. <a href="#destination-rules" data-find>See finding</a></p></li>
+    </ol>
+    <p>API settings validation is a small independent repair. CLI and worker changes are more valuable when they simplify a concrete alternate host, testing seam, or repeated review behavior.</p>
+  </section>
+  <footer class="foot">Snapshot review of tracked production Python. Three independent passes covered core and adapters, editable-vault workflow, and entrypoints. Focused repository verification passed 57 tests in the GUI-capable environment, including a headless path with GUI imports blocked.</footer>
+</main>
+<script src="content.js"></script>
+<script src="import-data.js"></script>
+<script src="report.js"></script>
+<script src="module-map.js"></script>
+</body>
+</html>

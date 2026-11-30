@@ -803,6 +803,7 @@ For contributors and library users:
 - [Test commands and verification procedures](docs/testing.md)
 - [Workspace housekeeping and private-data locations](docs/workspace.md)
 - [Glossary](GLOSSARY.md) and [architecture decision](docs/adr/0001-source-neutral-core.md)
+- [Clean Architecture review](docs/architecture-reviews/README.md)
 
 The installation above uses the pinned runtime, build and development packages
 in `requirements.txt`. Contributors can explicitly install the development extra
