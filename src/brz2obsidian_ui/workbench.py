@@ -1,10 +1,12 @@
 """Persistent review navigation over bounded, backend-owned presentation facts."""
 
+from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QHBoxLayout,
@@ -21,6 +23,7 @@ from PySide6.QtWidgets import (
 from brz2obsidian.application.update_context_contracts import UpdateContextBinding
 from brz2obsidian.application.update_history_contracts import HistoryContextBinding
 
+from .appearance import pixmap
 from .edited_result import EditedResult
 
 
@@ -34,6 +37,30 @@ def _label(text, name=None):
     )
     result.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
     return result
+
+
+class _ResponsiveRow(QWidget):
+    def __init__(self, *args, fit_children=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._fit_children = fit_children
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def resizeEvent(self, event):
+        minimum_width = 350
+        if self._fit_children:
+            widgets = [
+                self.layout().itemAt(index).widget()
+                for index in range(self.layout().count())
+            ]
+            minimum_width = sum(
+                widget.minimumSizeHint().width() for widget in widgets if widget
+            ) + self.layout().spacing() * (len(widgets) - 1)
+        self.layout().setDirection(
+            QBoxLayout.Direction.TopToBottom
+            if event.size().width() < minimum_width
+            else QBoxLayout.Direction.LeftToRight
+        )
+        super().resizeEvent(event)
 
 
 class UpdateWorkbench(QWidget):
@@ -98,8 +125,8 @@ class UpdateWorkbench(QWidget):
         )
         self._editor.changed.connect(self._draft_changed)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(26, 18, 26, 20)
-        layout.setSpacing(16)
+        layout.setContentsMargins(30, 24, 30, 20)
+        layout.setSpacing(24)
         self.queue = QListWidget(objectName="reviewQueue")
         self.queue.setAccessibleName("Review queue")
         self.queue.addItems(
@@ -124,11 +151,48 @@ class UpdateWorkbench(QWidget):
         self._body = QVBoxLayout(self.workspace)
         self._body.setContentsMargins(4, 0, 4, 0)
         self._body.setSpacing(12)
+        self._picker_icons = []
         self._inputs = self._make_inputs(path_widget)
+        self.set_appearance(False)
         scroll.setWidget(self.workspace)
         layout.addWidget(scroll, 1)
         self.queue.currentRowChanged.connect(self._queue_changed)
         self._render()
+
+    def resizeEvent(self, event):
+        narrow = event.size().width() < 600
+        margin = 16 if narrow else 30
+        self.layout().setContentsMargins(margin, 20, margin, 20)
+        self.layout().setSpacing(12 if narrow else 24)
+        self.queue.setFixedWidth(130 if narrow else 160)
+        self.prepare.setText("Prepare review" if narrow else "Prepare update review")
+        self.reopen.setText("Reopen review" if narrow else "Reopen saved review")
+        self.inspect_history.setText(
+            "History/recovery" if narrow else "Inspect history and recovery"
+        )
+        self.original_clear.setText(
+            "Skip evidence" if narrow else "Review without original evidence"
+        )
+        metrics = self.queue.fontMetrics()
+        for index in range(self.queue.count()):
+            item = self.queue.item(index)
+            bounds = metrics.boundingRect(
+                0,
+                0,
+                self.queue.width() - 34,
+                1000,
+                Qt.TextFlag.TextWordWrap,
+                item.text(),
+            )
+            hint = item.sizeHint()
+            hint.setWidth(self.queue.width() - 24)
+            hint.setHeight(max(40, bounds.height() + 20))
+            item.setSizeHint(hint)
+        super().resizeEvent(event)
+
+    def set_appearance(self, dark_mode):
+        for label, name in self._picker_icons:
+            label.setPixmap(pixmap(name, 22, dark_mode=dark_mode, accent=True))
 
     def _retain_history_scope(self, state):
         scope = (state.selection_id, state.vault)
@@ -2105,14 +2169,50 @@ class UpdateWorkbench(QWidget):
                 "Next review choices", "choices", offset=following, limit=100
             )
 
+    def _picker(self, path_widget, title, accessible_name, button_name, field):
+        row = _ResponsiveRow(objectName="updatePicker")
+        row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, row)
+        layout.setContentsMargins(15, 12, 15, 12)
+        layout.setSpacing(12)
+        identity = QWidget()
+        identity_layout = QHBoxLayout(identity)
+        identity_layout.setContentsMargins(0, 0, 0, 0)
+        identity_layout.setSpacing(14)
+        icon_name = (
+            "updatePickerIconFolder" if field == "vault" else "updatePickerIconFile"
+        )
+        icon = QLabel(objectName=icon_name)
+        icon.setFixedSize(42, 42)
+        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._picker_icons.append((icon, "folder" if field == "vault" else "file"))
+        identity_layout.addWidget(icon)
+        description = QVBoxLayout()
+        description.setSpacing(3)
+        description.addWidget(_label(title, "updatePickerTitle"))
+        path = path_widget()
+        path.setAccessibleName(accessible_name)
+        description.addWidget(path)
+        identity_layout.addLayout(description, 1)
+        layout.addWidget(identity, 1)
+        button = QPushButton("Browse…", objectName="updateBrowse")
+        button.setAccessibleName(button_name)
+        button.clicked.connect(lambda: self._pick_input(field))
+        layout.addWidget(button)
+        return row, path, button
+
     def _make_inputs(self, path_widget):
         panel = QWidget(self.workspace)
         form = QVBoxLayout(panel)
         form.setContentsMargins(0, 0, 0, 0)
         form.setSpacing(12)
-        form.addWidget(_label("Archive & vault", "sectionTitle"))
+        form.addWidget(_label("Review operation", "updateInputHeading"))
         self.operation = QComboBox()
         self.operation.setAccessibleName("Review operation")
+        self.operation.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
+        )
+        self.operation.currentTextChanged.connect(self.operation.setToolTip)
         for title, kind in (
             ("Update from a source export", "source_update"),
             ("Onboard a vault without update history", "onboarding"),
@@ -2127,54 +2227,67 @@ class UpdateWorkbench(QWidget):
                 "muted",
             )
         )
-        form.addWidget(_label("Incoming BRZ", "sectionTitle"))
-        self.source_path = path_widget()
-        self.source_path.setAccessibleName("Selected incoming BRZ")
-        form.addWidget(self.source_path)
-        self.source_choice = QPushButton("Choose incoming BRZ")
-        self.source_choice.setAccessibleName("Choose incoming BRZ")
-        self.source_choice.clicked.connect(lambda: self._pick_input("source"))
-        form.addWidget(self.source_choice)
+        self.source_heading = _label("Incoming BRZ", "updateInputHeading")
+        form.addWidget(self.source_heading)
+        self.source_row, self.source_path, self.source_choice = self._picker(
+            path_widget,
+            "Choose a BRZ archive",
+            "Selected incoming BRZ",
+            "Choose incoming BRZ",
+            "source",
+        )
+        form.addWidget(self.source_row)
         self.original_heading = _label(
-            "Original generated BRZ evidence (optional)", "sectionTitle"
+            "Original generated BRZ evidence (optional)", "updateInputHeading"
         )
-        self.original_path = path_widget()
-        self.original_path.setAccessibleName("Selected original BRZ evidence")
-        self.original_choice = QPushButton("Choose original BRZ evidence")
-        self.original_choice.setAccessibleName("Choose original BRZ evidence")
-        self.original_choice.clicked.connect(
-            lambda: self._pick_input("original_source")
+        self.original_row, self.original_path, self.original_choice = self._picker(
+            path_widget,
+            "Choose original BRZ evidence",
+            "Selected original BRZ evidence",
+            "Choose original BRZ evidence",
+            "original_source",
         )
-        self.original_clear = QPushButton("Review without original evidence")
+        self.original_clear = QPushButton(
+            "Review without original evidence", objectName="updateSecondary"
+        )
         self.original_clear.setAccessibleName("Review without original evidence")
         self.original_clear.clicked.connect(self._clear_original)
         for widget in (
             self.original_heading,
-            self.original_path,
-            self.original_choice,
+            self.original_row,
             self.original_clear,
         ):
             form.addWidget(widget)
-        form.addWidget(_label("Vault", "sectionTitle"))
-        self.vault_path = path_widget()
-        self.vault_path.setAccessibleName("Selected update vault")
-        form.addWidget(self.vault_path)
-        self.vault_choice = QPushButton("Choose update vault")
-        self.vault_choice.setAccessibleName("Choose update vault")
-        self.vault_choice.clicked.connect(lambda: self._pick_input("vault"))
-        form.addWidget(self.vault_choice)
+        form.addWidget(_label("Vault", "updateInputHeading"))
+        self.vault_row, self.vault_path, self.vault_choice = self._picker(
+            path_widget,
+            "Choose a vault folder",
+            "Selected update vault",
+            "Choose update vault",
+            "vault",
+        )
+        form.addWidget(self.vault_row)
         self.prepare = QPushButton("Prepare update review", objectName="primary")
         self.prepare.setAccessibleName("Prepare update review")
+        self.prepare.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.prepare.clicked.connect(self._prepare)
         form.addWidget(self.prepare)
-        self.reopen = QPushButton("Reopen saved review")
+        actions = _ResponsiveRow(fit_children=True)
+        action_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, actions)
+        action_layout.setContentsMargins(0, 0, 0, 0)
+        action_layout.setSpacing(8)
+        self.reopen = QPushButton("Reopen saved review", objectName="updateSecondary")
         self.reopen.setAccessibleName("Reopen saved review")
         self.reopen.clicked.connect(self._reopen)
-        form.addWidget(self.reopen)
-        self.inspect_history = QPushButton("Inspect history and recovery")
+        action_layout.addWidget(self.reopen)
+        self.inspect_history = QPushButton(
+            "Inspect history and recovery", objectName="updateSecondary"
+        )
         self.inspect_history.setAccessibleName("Inspect history and recovery")
         self.inspect_history.clicked.connect(self._inspect_history)
-        form.addWidget(self.inspect_history)
+        action_layout.addWidget(self.inspect_history)
+        action_layout.addStretch(1)
+        form.addWidget(actions)
         form.addWidget(
             _label(
                 "Keep the target vault idle while any conversion, recovery, Undo, repair or cleanup operation runs. Saved converter history is retained and grows with further versions.",
@@ -2216,13 +2329,46 @@ class UpdateWorkbench(QWidget):
             if own_source
             else "Original evidence belongs to the saved review; no new evidence selected."
         )
+        source_selected = bool(self.source or bound and not own_source)
+        vault_selected = bool(bound or self.vault or locked and self._state.vault)
+        original_selected = bool(self.original_source or bound and not own_source)
+        for row, selected, empty_title, selected_title, path in (
+            (
+                self.source_row,
+                source_selected,
+                "Choose a BRZ archive",
+                "BRZ archive",
+                self.source,
+            ),
+            (
+                self.vault_row,
+                vault_selected,
+                "Choose a vault folder",
+                "Vault folder",
+                self.vault_path.toPlainText() if vault_selected else None,
+            ),
+            (
+                self.original_row,
+                original_selected,
+                "Choose original BRZ evidence",
+                "Original BRZ evidence",
+                self.original_source,
+            ),
+        ):
+            heading = row.findChild(QLabel, "updatePickerTitle")
+            if selected and path:
+                heading.setText(Path(path).name or path)
+            else:
+                heading.setText(selected_title if selected else empty_title)
+        self.source_choice.setText("Change…" if source_selected else "Browse…")
+        self.vault_choice.setText("Change…" if vault_selected else "Browse…")
+        self.original_choice.setText("Change…" if original_selected else "Browse…")
         kind = self.operation.currentData()
-        self.source_path.setVisible(kind != "attachment_cleanup")
-        self.source_choice.setVisible(kind != "attachment_cleanup")
+        self.source_heading.setVisible(kind != "attachment_cleanup")
+        self.source_row.setVisible(kind != "attachment_cleanup")
         for widget in (
             self.original_heading,
-            self.original_path,
-            self.original_choice,
+            self.original_row,
             self.original_clear,
         ):
             widget.setVisible(kind == "onboarding")

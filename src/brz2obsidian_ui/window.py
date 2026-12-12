@@ -1,21 +1,23 @@
-"""C's compact task sheet, rendering only backend-owned safe facts."""
+"""The Iris task sheet and controls for backend-owned operations."""
 
 import os
 import sys
+from collections import Counter
 from functools import partial
 from math import ceil
 from pathlib import Path
-from string import Template
 from time import monotonic
 
 from PySide6.QtCore import QDir, QEvent, QMimeData, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPixmap, QTextOption
+from PySide6.QtGui import QIcon, QTextOption
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
+    QButtonGroup,
     QComboBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -54,15 +56,21 @@ from brz2obsidian.application.runner import HostRunner
 from brz2obsidian.application.transport import Supervisor
 from brz2obsidian.application.update_context_contracts import UpdateContextBinding
 from brz2obsidian.application.update_history_contracts import HistoryContextBinding
-from brz2obsidian_ui.appearance import DARK, LIGHT
+from brz2obsidian_ui.appearance import appearance_stylesheet, icon, pixmap
 from brz2obsidian_ui.platform_actions import CompletionActions, DiagnosticActions
 from brz2obsidian_ui.validation import api_configuration
 from brz2obsidian_ui.workbench import UpdateWorkbench
 
 EXPLANATIONS = (
-    "Convert a BRZ archive into a new Obsidian vault.",
-    "Inspect a BRZ archive without creating a vault.",
+    "Convert a TheBrain archive into a new Obsidian vault.",
+    "Preview the contents without creating a vault.",
     "Check an existing vault without changing it.",
+)
+OPERATIONS = (
+    ("Convert", "convert", "Create a vault"),
+    ("Inspect", "inspect", "Inspect an archive"),
+    ("Check vault", "check", "Check a vault"),
+    ("Update vault", "update", "Review an update"),
 )
 TITLES = {
     "inspection_clean": "Inspection completed — ready for review",
@@ -92,107 +100,21 @@ CHECK_LABELS = {
     "absolute_path_limit": "final 240 UTF-16-unit absolute paths",
     "write_success": "write success during publication",
 }
+CONTENT_COUNTS = (
+    ("notes", "notes", "file"),
+    ("assets", "resources", "clip"),
+    ("category_notes", "categories", "grid"),
+)
+VAULT_COUNTS = (
+    ("inventory_files", "Inventory files"),
+    ("markdown_files", "Markdown files"),
+    ("base_files", "Base files"),
+    ("read_markdown_files", "Markdown files read"),
+    ("read_base_files", "Base files read"),
+    ("category_notes", "Category notes"),
+    ("imported_notes", "Imported notes"),
+)
 ASSETS = Path(__file__).with_name("assets")
-_STYLE = Template("""
-QWidget {
-    font-family: 'Segoe UI';
-    font-size: 10pt;
-    color: $text;
-    selection-background-color: $accent;
-    selection-color: $on_accent;
-}
-.QWidget, QScrollArea { background: $sheet; }
-QMainWindow, QWidget#surround { background: $surround; }
-QFrame#sheet { background: $sheet; border: 1px solid $divider; border-radius: 8px; }
-QWidget#header, QWidget#footer, QStatusBar { background: $chrome; }
-QWidget#header { border-bottom: 1px solid $divider; }
-QWidget#footer { border-top: 1px solid $divider; }
-QFrame#divider { background: $divider; border: none; min-height: 1px; max-height: 1px; }
-QLabel#brand { color: $accent; font-weight: 600; }
-QLabel#heading { font-size: 19pt; font-weight: 600; }
-QLabel#sectionTitle { font-weight: 600; }
-QLabel#muted, QLabel#sourcePath, QTextEdit#sourcePath, QTextEdit#recoveryGuidance { color: $muted; }
-QLabel#sourcePath, QTextEdit#sourcePath { font-family: Consolas; font-size: 9pt; }
-QTextEdit#sourcePath, QTextEdit#recoveryGuidance { border: none; background: $sheet; padding: 0; }
-QTextEdit#sourcePath:focus, QTextEdit#recoveryGuidance:focus, QLabel:focus { background: $selection; }
-QTextEdit#findings {
-    background: $info;
-    border: 1px solid transparent;
-    border-left: 3px solid $info_line;
-    padding: 12px;
-}
-QTextEdit#findings[severity='warning'] { background: $warning; border-left-color: $warning_line; }
-QTextEdit#findings[severity='error'] { background: $error; border-left-color: $error_line; }
-QTextEdit#findings:focus { border-top-color: $accent; border-right-color: $accent; border-bottom-color: $accent; }
-QPushButton {
-    background: $field;
-    border: 1px solid $field_border;
-    border-radius: 5px;
-    padding: 8px 12px;
-}
-QPushButton:hover:enabled { background: $hover; border-color: $accent; }
-QPushButton:focus { border: 2px solid $accent; }
-QPushButton:disabled, QLineEdit:disabled, QComboBox:disabled {
-    color: $disabled_text;
-    background: $disabled;
-    border-color: $divider;
-}
-QPushButton#primary { background: $accent; color: $on_accent; border-color: $accent; font-weight: 600; }
-QPushButton#primary:hover:enabled { background: $accent_hover; border-color: $accent_hover; }
-QPushButton#primary:focus { border: 2px solid $text; }
-QPushButton#primary:disabled { color: $disabled_text; background: $disabled; border-color: $divider; }
-QPushButton#diagnosticDisclosure { border: none; text-align: left; color: $muted; background: transparent; padding-left: 0; }
-QPushButton#diagnosticDisclosure:hover:enabled { background: $hover; color: $text; }
-QPushButton#diagnosticDisclosure:focus { border: 2px solid $accent; }
-QPushButton#diagnosticDisclosure:disabled { color: $disabled_text; }
-QPlainTextEdit { background: $field; border: 1px solid $field_border; font-family: Consolas; font-size: 9pt; }
-QPlainTextEdit:focus { border: 2px solid $accent; }
-QLineEdit, QComboBox { background: $field; border: 1px solid $field_border; border-radius: 4px; padding: 8px; }
-QComboBox { padding-right: 32px; }
-QLineEdit:hover:enabled, QComboBox:hover:enabled { border-color: $accent; }
-QLineEdit:focus, QComboBox:focus { border: 2px solid $accent; }
-QComboBox::drop-down { border: none; width: 32px; }
-QComboBox::down-arrow { image: url("$assets/chevron-down.svg"); width: 12px; height: 8px; }
-QComboBox QAbstractItemView { background: $field; border: 1px solid $field_border; }
-QMenu, QToolTip { background: $chrome; color: $text; border: 1px solid $field_border; }
-QMenu::item:selected:enabled { background: $accent; color: $on_accent; }
-QMenu::item:disabled { color: $disabled_text; }
-QLabel#fieldError { color: $error_text; }
-QTabBar::tab { padding: 12px 13px; border-bottom: 3px solid transparent; color: $muted; }
-QTabBar, QTabBar::tab { background: $chrome; }
-QTabBar:focus { border: 1px solid $accent; }
-QTabBar::tab:hover:enabled { background: $hover; }
-QTabBar::tab:selected { border-bottom: 3px solid $accent; color: $accent; font-weight: 600; }
-QTabBar::tab:disabled:!selected { color: $disabled_text; }
-QCheckBox:disabled { color: $disabled_text; }
-QToolButton#appearanceSwitch {
-    background: $selection;
-    border: 1px solid transparent;
-    border-radius: 16px;
-    padding: 0;
-}
-QToolButton#appearanceSwitch:hover { background: $hover; border-color: $accent; }
-QToolButton#appearanceSwitch:focus { border: 2px solid $accent; }
-QScrollArea { border: none; }
-QListWidget#reviewQueue { background: $chrome; border: 2px solid transparent; padding: 2px; }
-QListWidget#reviewQueue:focus { border-color: $accent; }
-QListWidget#reviewQueue::item {
-    /* Leave room for the frame, gutter and accent with a vertical scrollbar. */
-    padding: 10px 3px 10px 2px;
-    border-left: 3px solid transparent;
-    border-radius: 4px;
-}
-QListWidget#reviewQueue::item:selected {
-    background: $selection;
-    color: $text;
-    border-left-color: $accent;
-}
-QListWidget#reviewQueue::item:hover:!selected { background: $hover; }
-""")
-
-
-def appearance_stylesheet(*, dark_mode: bool) -> str:
-    return _STYLE.substitute(DARK if dark_mode else LIGHT, assets=ASSETS.as_posix())
 
 
 def label(text="", name=None):
@@ -207,6 +129,78 @@ def label(text="", name=None):
     if name:
         widget.setObjectName(name)
     return widget
+
+
+def result_count(value):
+    return "unavailable" if value is None else f"{value:,}"
+
+
+def result_severity(result):
+    if result.outcome in ("refused", "failed") or any(
+        finding.severity == "error" for finding in result.findings
+    ):
+        return "error"
+    if (
+        result.outcome in ("warnings", "issues")
+        or result.diagnostic_omission
+        or any(finding.severity == "warning" for finding in result.findings)
+    ):
+        return "warning"
+    return "success" if result.outcome == "clean" else "info"
+
+
+def result_badge(result, severity):
+    if severity == "warning":
+        if result.diagnostic_omission:
+            return "Details incomplete"
+        if result.operation == "check_vault":
+            return "Issues found"
+        if (
+            result.operation == "convert_reviewed"
+            and result.publication.receipt_verified
+        ):
+            return "Vault created with warnings"
+        warnings = sum(finding.severity == "warning" for finding in result.findings)
+        return {0: "Source warnings", 1: "1 warning"}.get(
+            warnings, f"{warnings:,} warnings"
+        )
+    if severity == "success":
+        return {
+            "check_clean": "No issues found",
+            "inspection_clean": "No warnings",
+            "conversion_created": "Vault created",
+        }.get(result.status, "")
+    return ""
+
+
+def result_findings(result, recovery_findings):
+    grouped = Counter()
+    findings = result.findings[:100]
+    mixed = len({finding.severity for finding in findings}) > 1
+    for finding in findings:
+        text = finding.message
+        if finding.path and finding not in recovery_findings:
+            title = (
+                "Reported leftover"
+                if finding.code == "cleanup_failure"
+                else "Affected file"
+            )
+            text += f"\n{title}: {finding.path}"
+        if mixed:
+            text = f"{finding.severity.capitalize()}: {text}"
+        grouped[text] += 1
+    details = [
+        f"{text}\n{count:,} occurrences" if count > 1 else text
+        for text, count in grouped.items()
+    ]
+    further = len(result.findings) - len(findings)
+    if further:
+        details.append(
+            f"{further:,} further findings are available in Diagnostic details."
+            if result.diagnostic_text
+            else f"The list shows the first 100 findings ({further:,} more)."
+        )
+    return details
 
 
 class PathText(QTextEdit):
@@ -276,17 +270,95 @@ class DestinationFields(QWidget):
         super().resizeEvent(event)
 
 
+class TaskHero(QFrame):
+    def __init__(self, heading="", explanation=""):
+        super().__init__(objectName="taskHero")
+        self._art = QLabel(self)
+        self._art.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._art.setFixedSize(268, 110)
+        self._art.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.heading = label(heading, "heading")
+        self.explanation = label(explanation, "heroExplanation")
+        layout = QVBoxLayout(self)
+        layout.setSpacing(3)
+        layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(self.heading)
+        layout.addWidget(self.explanation)
+
+    def set_appearance(self, dark_mode):
+        theme = "dark" if dark_mode else "light"
+        art = QIcon(str(ASSETS / f"hero-{theme}.svg"))
+        self._art.setPixmap(art.pixmap(self._art.size(), self.devicePixelRatioF()))
+
+    def resizeEvent(self, event):
+        width = event.size().width()
+        compact = width < 646
+        self._art.setVisible(not compact)
+        self._art.move(width - self._art.width() - 13, 0)
+        self.layout().setContentsMargins(
+            19 if compact else 34, 16, 19 if compact else 283, 16
+        )
+        self.setMinimumHeight(92 if compact else 110)
+        super().resizeEvent(event)
+
+
+class MetricStrip(QWidget):
+    def __init__(self):
+        super().__init__(objectName="resultMetrics")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.metric_icons = []
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for metric_icon in self.metric_icons:
+            metric_icon.setVisible(event.size().width() >= 460)
+
+
+class MetricValue(QLabel):
+    def __init__(self):
+        super().__init__(objectName="resultMetricValue")
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self._value = ""
+
+    def set_value(self, text):
+        self._value = text
+        self.setToolTip(text)
+        self._elide()
+
+    def _elide(self):
+        self.setText(
+            self.fontMetrics().elidedText(
+                self._value, Qt.TextElideMode.ElideRight, self.contentsRect().width()
+            )
+        )
+
+    def minimumSizeHint(self):
+        return QSize(28, super().minimumSizeHint().height())
+
+    def sizeHint(self):
+        return QSize(
+            self.fontMetrics().horizontalAdvance(self._value) + 2,
+            super().sizeHint().height(),
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide()
+
+
 class Footer(QWidget):
     """Keep guidance and current actions readable when horizontal space runs out."""
 
     def resizeEvent(self, event):
+        compact = event.size().width() < 650
         direction = (
             QBoxLayout.Direction.TopToBottom
-            if event.size().width() < 650
+            if compact
             else QBoxLayout.Direction.LeftToRight
         )
         self.layout().setDirection(direction)
-        self.actions.setDirection(direction)
+        margins = (17, 10, 17, 11) if compact else (30, 15, 30, 15)
+        self.layout().setContentsMargins(*margins)
         super().resizeEvent(event)
 
 
@@ -377,11 +449,33 @@ class MainWindow(QMainWindow):
         scheme = Qt.ColorScheme.Dark if dark_mode else Qt.ColorScheme.Light
         QApplication.styleHints().setColorScheme(scheme)
         self.setStyleSheet(appearance_stylesheet(dark_mode=dark_mode))
-        icon = "appearance-sun.svg" if dark_mode else "appearance-moon.svg"
+        self.hero.set_appearance(dark_mode)
+        self.update_hero.set_appearance(dark_mode)
+        self.workbench.set_appearance(dark_mode)
         action = "Switch to Light mode" if dark_mode else "Switch to Dark mode"
-        self.appearance_switch.setIcon(QIcon(str(ASSETS / icon)))
+        self.appearance_switch.setIcon(
+            icon("sun" if dark_mode else "moon", dark_mode=dark_mode, accent=True)
+        )
         self.appearance_switch.setAccessibleName(action)
         self.appearance_switch.setToolTip(action)
+        self._refresh_tab_icons()
+        self._refresh_source_icons()
+        folder_icon = icon("folder", dark_mode=dark_mode, accent=True)
+        folder_icon.addPixmap(
+            pixmap("folder", 24, dark_mode=dark_mode, color_role="disabled_text"),
+            QIcon.Mode.Disabled,
+        )
+        self.choose_parent_button.setIcon(folder_icon)
+        self.destination_icon.setPixmap(
+            pixmap("folder", 16, dark_mode=dark_mode, accent=False)
+        )
+        primary_icon = icon("go", dark_mode=dark_mode, on_accent=True)
+        primary_icon.addPixmap(
+            pixmap("go", 24, dark_mode=dark_mode), QIcon.Mode.Disabled
+        )
+        self.primary.setIcon(primary_icon)
+        self._refresh_footer_icon()
+        self._apply_result_icons(dark_mode)
 
     def _change_appearance(self, dark_mode):
         scroll_positions = [
@@ -398,65 +492,105 @@ class MainWindow(QMainWindow):
     def _build(self):
         surround = QWidget(objectName="surround")
         outer = QVBoxLayout(surround)
-        outer.setContentsMargins(22, 20, 22, 20)
+        outer.setContentsMargins(0, 0, 0, 0)
         sheet = QFrame(objectName="sheet")
         layout = QVBoxLayout(sheet)
         layout.setSpacing(0)
         layout.setContentsMargins(0, 0, 0, 0)
-        header = QWidget(objectName="header")
-        top = QVBoxLayout(header)
-        top.setContentsMargins(26, 20, 26, 0)
-        brand_row = QHBoxLayout()
-        brand_row.addWidget(label("brz2obsidian", "brand"), 1)
+        self.header = QWidget(objectName="header")
+        self.header.setFixedHeight(66)
+        self._header_layout = QGridLayout(self.header)
+        self._header_layout.setHorizontalSpacing(18)
+        self._header_layout.setVerticalSpacing(0)
+        self._header_layout.setColumnStretch(1, 1)
+        self._header_layout.setRowMinimumHeight(0, 40)
+        self._brand = QWidget(objectName="brandGroup")
+        brand_row = QHBoxLayout(self._brand)
+        brand_row.setContentsMargins(0, 0, 0, 0)
+        brand_row.setSpacing(9)
+        self._logo = QLabel(objectName="brandLogo")
+        self._logo.setFixedSize(31, 31)
+        self._logo.setPixmap(QIcon(str(ASSETS / "logo.svg")).pixmap(31, 31))
+        brand_row.addWidget(self._logo)
+        brand_row.addWidget(QLabel("brz2obsidian", objectName="brand"))
         self.appearance_switch = QToolButton(objectName="appearanceSwitch")
         self.appearance_switch.setCheckable(True)
         self.appearance_switch.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        self.appearance_switch.setFixedSize(32, 32)
-        self.appearance_switch.setIconSize(QSize(20, 20))
+        self.appearance_switch.setFixedSize(35, 35)
+        self.appearance_switch.setIconSize(QSize(18, 18))
         self.appearance_switch.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        brand_row.addWidget(self.appearance_switch)
-        top.addLayout(brand_row)
-        self.heading = label("Convert", "heading")
-        self.explanation = label(EXPLANATIONS[0], "muted")
-        top.addWidget(self.heading)
-        top.addWidget(self.explanation)
-        self.tabs = QTabBar()
+        self.tabs = QTabBar(objectName="operationTabs")
         self.tabs.setAccessibleName("Operation")
-        for title in ("Convert", "Inspect", "Check vault", "Update vault"):
+        self.tabs.setDrawBase(False)
+        self.tabs.setUsesScrollButtons(False)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideNone)
+        self.tabs.setIconSize(QSize(17, 17))
+        for title, _, _ in OPERATIONS:
             self.tabs.addTab(title)
+        self.tabs.currentChanged.connect(self._refresh_tab_icons)
         self.tabs.currentChanged.connect(self._render)
-        top.addWidget(self.tabs)
-        layout.addWidget(header)
+        layout.addWidget(self.header)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         content = QWidget()
-        body = QVBoxLayout(content)
-        body.setContentsMargins(26, 18, 26, 20)
+        scroll_layout = QVBoxLayout(content)
+        scroll_layout.setContentsMargins(0, 0, 0, 0)
+        scroll_layout.setSpacing(0)
+        self.hero = TaskHero(OPERATIONS[0][2], EXPLANATIONS[0])
+        self.heading = self.hero.heading
+        self.explanation = self.hero.explanation
+        scroll_layout.addWidget(self.hero)
+        sections = QWidget()
+        scroll_layout.addWidget(sections, 1)
+        self._body = body = QVBoxLayout(sections)
+        body.setContentsMargins(34, 20, 34, 20)
         body.setSpacing(14)
-        self.source_heading = label("Source archive", "sectionTitle")
-        body.addWidget(self.source_heading)
-        self.source_kind = QComboBox()
-        self.source_kind.setAccessibleName("Source kind")
-        self.source_kind.addItems(["BRZ archive", "TheBrain local API"])
-        self.source_kind.currentIndexChanged.connect(self._source_kind_changed)
-        body.addWidget(self.source_kind)
-        source_row = QHBoxLayout()
-        source_icon = QLabel()
-        source_icon.setPixmap(QPixmap(str(ASSETS / "archive.svg")))
-        source_row.addWidget(source_icon)
+        self.source_heading = label("Source", "sectionTitle")
+        source_header = QHBoxLayout()
+        source_header.addWidget(self.source_heading, 1)
+        self.source_segments = QWidget(objectName="sourceSegments")
+        self.source_segments.setAccessibleName("Source kind")
+        source_segments = QHBoxLayout(self.source_segments)
+        source_segments.setContentsMargins(3, 3, 3, 3)
+        source_segments.setSpacing(2)
+        self.source_group = QButtonGroup(self.source_segments)
+        for index, name in enumerate(("BRZ archive", "Local API")):
+            button = QToolButton(objectName="sourceSegment")
+            button.setText(name)
+            button.setAccessibleName(name)
+            button.setCheckable(True)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            self.source_group.addButton(button, index)
+            source_segments.addWidget(button)
+        self.source_group.button(0).setChecked(True)
+        self.source_group.idClicked.connect(self._source_kind_changed)
+        source_header.addWidget(self.source_segments)
+        body.addLayout(source_header)
+        self.source_card = QFrame(objectName="sourceCard")
+        self.source_card.setProperty("empty", True)
+        source_row = QHBoxLayout(self.source_card)
+        source_row.setContentsMargins(15, 13, 15, 13)
+        source_row.setSpacing(14)
+        self.source_icon = QLabel(objectName="sourceIcon")
+        self.source_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.source_icon.setFixedSize(42, 44)
+        source_row.addWidget(self.source_icon)
         source_text = QVBoxLayout()
-        self.source_name = label("Choose a BRZ archive")
-        self.source_path = PathText("No archive selected")
+        source_text.setSpacing(3)
+        self.source_name = label("Choose a BRZ archive", "sourceName")
+        self.source_hint = label("Select a .brz export from TheBrain.", "sourceHint")
+        self.source_path = PathText()
         self.source_path.setAccessibleName("Selected archive path")
         source_text.addWidget(self.source_name)
+        source_text.addWidget(self.source_hint)
         source_text.addWidget(self.source_path)
         source_row.addLayout(source_text, 1)
-        self.choose = QPushButton("Choose…")
+        self.choose = QPushButton("Browse…", objectName="sourceChoose")
         self.choose.setAccessibleName("Choose source archive")
         self.choose.clicked.connect(self.choose_source)
         source_row.addWidget(self.choose)
-        body.addLayout(source_row)
-        self.api_panel = QWidget()
+        body.addWidget(self.source_card)
+        self.api_panel = QWidget(objectName="apiPanel")
         api_layout = QVBoxLayout(self.api_panel)
         api_layout.setContentsMargins(0, 0, 0, 0)
         api_layout.addWidget(label("Local API address"))
@@ -482,7 +616,6 @@ class MainWindow(QMainWindow):
         self.api_refresh = QPushButton("Refresh Brains")
         self.api_refresh.setAccessibleName("Refresh accessible Brains")
         self.api_refresh.clicked.connect(lambda: self.submit(ListBrainsCommand()))
-        api_layout.addWidget(self.api_refresh)
         self.api_brains = QComboBox()
         self.api_brains.setAccessibleName("Accessible Brains")
         self.api_brains.view().setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -491,7 +624,11 @@ class MainWindow(QMainWindow):
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.api_brains.currentIndexChanged.connect(self._api_brain_chosen)
-        api_layout.addWidget(self.api_brains)
+        brains_row = QHBoxLayout()
+        brains_row.setSpacing(11)
+        brains_row.addWidget(self.api_brains, 1)
+        brains_row.addWidget(self.api_refresh)
+        api_layout.addLayout(brains_row)
         self.api_status = label("", "muted")
         self.api_status.setAccessibleName("API connection status")
         api_layout.addWidget(self.api_status)
@@ -557,72 +694,20 @@ class MainWindow(QMainWindow):
         divider = QFrame(objectName="divider")
         divider.setFrameShape(QFrame.Shape.HLine)
         body.addWidget(divider)
-        body.addWidget(label("Findings", "sectionTitle"))
-        self.findings = PathText(
-            "Your inspection findings will appear here.", "findings"
-        )
-        self.findings.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-        self.findings.setAccessibleName("Inspection findings")
-        body.addWidget(self.findings)
-        self.recovery_status = PathText(name="recoveryGuidance")
-        self.recovery_status.setAccessibleName("Conversion recovery guidance")
-        body.addWidget(self.recovery_status)
-        self.counts = label("", "muted")
-        body.addWidget(self.counts)
-        self.pending = label("", "muted")
-        body.addWidget(self.pending)
-        self.disclosure = QPushButton(
-            "▸ Diagnostic details", objectName="diagnosticDisclosure"
-        )
-        self.disclosure.setCheckable(True)
-        self.disclosure.setAccessibleName("Diagnostic details")
-        self.disclosure.toggled.connect(self._disclose)
-        body.addWidget(self.disclosure)
-        self.diagnostic_container = QWidget()
-        details = QVBoxLayout(self.diagnostic_container)
-        details.setContentsMargins(0, 0, 0, 0)
-        self.diagnostic_text = QPlainTextEdit()
-        self.diagnostic_text.setReadOnly(True)
-        self.diagnostic_text.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.TextSelectableByKeyboard
-        )
-        self.diagnostic_text.setAccessibleName("Diagnostic report page")
-        self.diagnostic_text.setMinimumHeight(180)
-        details.addWidget(self.diagnostic_text)
-        self.next_page = QPushButton("Next diagnostic page")
-        self.next_page.clicked.connect(
-            lambda: self.runner.request_diagnostic_page(
-                self._next_offset or 0, self._diagnostic_generation
-            )
-        )
-        details.addWidget(self.next_page)
-        actions = QHBoxLayout()
-        self.copy = QPushButton("Copy details")
-        self.save = QPushButton("Save diagnostic report")
-        self.copy.clicked.connect(self.copy_details)
-        self.save.clicked.connect(self.save_diagnostic_report)
-        for button in (self.copy, self.save):
-            button.setEnabled(False)
-            button.setAccessibleName(button.text())
-            actions.addWidget(button)
-        actions.addStretch()
-        details.addLayout(actions)
-        self.diagnostic_feedback = label("", "muted")
-        self.diagnostic_feedback.setAccessibleName("Diagnostic action feedback")
-        details.addWidget(self.diagnostic_feedback)
-        self.diagnostic_path = PathText()
-        self.diagnostic_path.setAccessibleName("Diagnostic save target")
-        details.addWidget(self.diagnostic_path)
-        body.addWidget(self.diagnostic_container)
-        self.diagnostic_container.hide()
+        result_panel = QWidget()
+        body.addWidget(result_panel)
+        self._build_results_panel(QVBoxLayout(result_panel))
         self.destination_form = QWidget()
         destination = QVBoxLayout(self.destination_form)
         destination.setContentsMargins(0, 0, 0, 0)
+        destination.setSpacing(11)
         divider = QFrame(objectName="divider")
         divider.setFrameShape(QFrame.Shape.HLine)
         destination.addWidget(divider)
-        destination.addWidget(label("Destination", "sectionTitle"))
+        destination.addSpacing(8)
+        destination_header = QHBoxLayout()
+        destination_header.addWidget(label("Destination", "sectionTitle"), 1)
+        destination.addLayout(destination_header)
         self.destination_fields = DestinationFields()
         self.destination_fields.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
@@ -635,19 +720,25 @@ class MainWindow(QMainWindow):
         parent.setContentsMargins(0, 0, 0, 0)
         parent.setAlignment(Qt.AlignmentFlag.AlignTop)
         parent_title = label("Output parent folder")
-        self.parent_path = QLineEdit()
+        self.parent_path = QLineEdit(objectName="parentInput")
         self.parent_path.setReadOnly(True)
         self.parent_path.setAccessibleName("Output parent folder")
         self.parent_path.setPlaceholderText("Choose a folder")
         parent_title.setBuddy(self.parent_path)
         parent.addWidget(parent_title)
-        parent_row = QHBoxLayout()
+        parent_field = QFrame(objectName="parentField")
+        parent_row = QHBoxLayout(parent_field)
+        parent_row.setContentsMargins(0, 1, 4, 1)
+        parent_row.setSpacing(0)
         parent_row.addWidget(self.parent_path, 1)
-        self.choose_parent_button = QPushButton("Choose…")
+        self.choose_parent_button = QPushButton(objectName="parentBrowse")
         self.choose_parent_button.setAccessibleName("Choose output parent folder")
+        self.choose_parent_button.setToolTip("Choose output parent folder")
+        self.choose_parent_button.setFixedSize(33, 32)
+        self.choose_parent_button.setIconSize(QSize(18, 18))
         self.choose_parent_button.clicked.connect(self.choose_parent)
         parent_row.addWidget(self.choose_parent_button)
-        parent.addLayout(parent_row)
+        parent.addWidget(parent_field)
         self.parent_error = label("", "fieldError")
         self.parent_error.setAccessibleName("Output parent folder error")
         parent.addWidget(self.parent_error)
@@ -658,6 +749,7 @@ class MainWindow(QMainWindow):
         name_title = label("Vault name")
         self.vault_name = QLineEdit()
         self.vault_name.setAccessibleName("Vault name")
+        self.vault_name.setPlaceholderText("Name of new vault")
         self.vault_name.textEdited.connect(self._destination_name_edited)
         name_title.setBuddy(self.vault_name)
         name_layout.addWidget(name_title)
@@ -668,10 +760,17 @@ class MainWindow(QMainWindow):
         fields.addWidget(parent_column, 3)
         fields.addWidget(name_column, 2)
         destination.addWidget(self.destination_fields)
-        destination.addWidget(label("Complete destination path", "muted"))
-        self.destination_path = PathText("Complete path unavailable")
+        self.destination_path_line = QWidget()
+        path_row = QHBoxLayout(self.destination_path_line)
+        path_row.setContentsMargins(0, 0, 0, 0)
+        path_row.setSpacing(7)
+        self.destination_icon = QLabel()
+        self.destination_icon.setFixedSize(16, 16)
+        path_row.addWidget(self.destination_icon, 0, Qt.AlignmentFlag.AlignTop)
+        self.destination_path = PathText(name="destinationPath")
         self.destination_path.setAccessibleName("Complete destination path")
-        destination.addWidget(self.destination_path)
+        path_row.addWidget(self.destination_path, 1)
+        destination.addWidget(self.destination_path_line)
         self.destination_error = label("", "fieldError")
         self.destination_error.setAccessibleName("Destination error")
         destination.addWidget(self.destination_error)
@@ -683,7 +782,7 @@ class MainWindow(QMainWindow):
         )
         self.destination_details_toggle.setAccessibleName("Destination details")
         self.destination_details_toggle.setCheckable(True)
-        destination.addWidget(self.destination_details_toggle)
+        destination_header.addWidget(self.destination_details_toggle)
         self.destination_details = label(
             "Use one nonblank Windows folder name without reserved device names, "
             "invalid characters, or a trailing dot or space. Choose an existing, "
@@ -771,19 +870,38 @@ class MainWindow(QMainWindow):
             ),
             path_widget=PathText,
         )
-        self.operation_pages.addWidget(self.workbench)
+        update_page = QWidget()
+        update_layout = QVBoxLayout(update_page)
+        update_layout.setContentsMargins(0, 0, 0, 0)
+        update_layout.setSpacing(0)
+        self.update_hero = TaskHero(
+            OPERATIONS[3][2], "Review incoming changes before applying them."
+        )
+        update_layout.addWidget(self.update_hero)
+        update_layout.addWidget(self.workbench, 1)
+        self.operation_pages.addWidget(update_page)
         self.workbench.availability_changed.connect(self._render)
         self.workbench.close_choice.connect(self._review_close_choice)
         layout.addWidget(self.operation_pages, 1)
         footer = Footer(objectName="footer")
+        footer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         footer.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         foot = QHBoxLayout(footer)
-        foot.setContentsMargins(26, 15, 26, 15)
-        self.guidance = label("Nothing is written during inspection.", "muted")
-        foot.addWidget(self.guidance, 1)
+        foot.setContentsMargins(30, 15, 30, 15)
+        foot.setSpacing(9)
+        footer_status = QHBoxLayout()
+        footer_status.setSpacing(8)
+        self.footer_icon = QLabel(objectName="footerIcon")
+        self.footer_icon.setFixedSize(16, 16)
+        footer_status.addWidget(self.footer_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.guidance = label("Nothing is written during inspection.", "footerStatus")
+        footer_status.addWidget(self.guidance, 1)
+        foot.addLayout(footer_status, 1)
         actions = QHBoxLayout()
-        actions.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
-        footer.actions = actions
+        actions.setSpacing(8)
+        actions.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         foot.addLayout(actions)
         self.activity = QProgressBar()
         self.activity.setRange(0, 0)
@@ -791,20 +909,36 @@ class MainWindow(QMainWindow):
         self.activity.setAccessibleName("Operation in progress")
         actions.addWidget(self.activity)
         self.close_button = QPushButton("Close")
+        self.close_button.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        self.close_button.setMinimumWidth(70)
         self.close_button.clicked.connect(self.close)
         actions.addWidget(self.close_button)
         self.recovery = QPushButton("Start another conversion")
+        self.recovery.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.recovery.setAccessibleName("Start another conversion")
         self.recovery.clicked.connect(self._recovery_action)
         actions.addWidget(self.recovery)
         self.primary = QPushButton("Inspect archive", objectName="primary")
+        self.primary.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.primary.setAccessibleName("Inspect archive")
+        self.primary.setMinimumWidth(120)
+        self.primary.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.primary.setIconSize(QSize(16, 16))
         self.primary.clicked.connect(self._primary_action)
         actions.addWidget(self.primary)
         layout.addWidget(footer)
         outer.addWidget(sheet)
+        self._compact_header = None
+        self._tab_glyphs = None
         self.setCentralWidget(surround)
-        QWidget.setTabOrder(self.choose, self.disclosure)
+        self._resize_iris()
+        QWidget.setTabOrder(self.tabs, self.appearance_switch)
+        QWidget.setTabOrder(self.warning_disclosure, self.findings)
+        QWidget.setTabOrder(self.findings, self.pending_disclosure)
+        QWidget.setTabOrder(self.pending_disclosure, self.pending)
+        QWidget.setTabOrder(self.pending, self.disclosure)
         QWidget.setTabOrder(self.disclosure, self.diagnostic_text)
         QWidget.setTabOrder(self.diagnostic_text, self.next_page)
         QWidget.setTabOrder(self.next_page, self.copy)
@@ -820,12 +954,152 @@ class MainWindow(QMainWindow):
         QWidget.setTabOrder(self.close_button, self.recovery)
         QWidget.setTabOrder(self.recovery, self.primary)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.centralWidget() is not None:
+            self._resize_iris()
+
+    def _resize_iris(self):
+        width = self.width()
+        compact = width < 646
+        glyphs = width >= 735
+        if compact == self._compact_header and glyphs == self._tab_glyphs:
+            return
+        self._compact_header = compact
+        self._tab_glyphs = glyphs
+        top = self._header_layout
+        for widget in (self._brand, self.tabs, self.appearance_switch):
+            top.removeWidget(widget)
+        if compact:
+            top.setContentsMargins(16, 10, 16, 0)
+            top.addWidget(self._brand, 0, 0)
+            top.addWidget(self.appearance_switch, 0, 2)
+            top.addWidget(self.tabs, 1, 0, 1, 3)
+            self.header.setFixedHeight(92)
+            self.tabs.setFixedHeight(42)
+            self._body.setContentsMargins(19, 16, 19, 20)
+            self.source_icon.setFixedSize(34, 36)
+            self.source_card.layout().setContentsMargins(10, 10, 10, 10)
+        else:
+            inset = 27 if glyphs else 19
+            top.setContentsMargins(inset, 0, inset, 0)
+            top.addWidget(self._brand, 0, 0)
+            top.addWidget(self.tabs, 0, 1, Qt.AlignmentFlag.AlignHCenter)
+            top.addWidget(self.appearance_switch, 0, 2)
+            self.header.setFixedHeight(66)
+            self.tabs.setFixedHeight(66)
+            self._body.setContentsMargins(34, 20, 34, 20)
+            self.source_icon.setFixedSize(42, 44)
+            self.source_card.layout().setContentsMargins(15, 13, 15, 13)
+        self.tabs.setExpanding(compact)
+        self.tabs.setProperty("compact", not glyphs)
+        self.tabs.setProperty("stacked", compact)
+        self.tabs.style().unpolish(self.tabs)
+        self.tabs.style().polish(self.tabs)
+        self._refresh_tab_icons()
+        self._size_source_card()
+
+    def _refresh_tab_icons(self, *_):
+        for index, (_, name, _) in enumerate(OPERATIONS):
+            self.tabs.setTabIcon(
+                index,
+                QIcon()
+                if not self._tab_glyphs
+                else icon(
+                    name,
+                    dark_mode=self.appearance_switch.isChecked(),
+                    accent=index == self.tabs.currentIndex(),
+                ),
+            )
+
+    def _refresh_source_icons(self):
+        dark = self.appearance_switch.isChecked()
+        name = "folder" if self.tabs.currentIndex() == 2 else "archive"
+        self.source_icon.setPixmap(pixmap(name, 22, dark_mode=dark, accent=True))
+        empty = self.source_card.property("empty")
+        self.choose.setIcon(
+            icon("folder", dark_mode=dark, on_accent=True) if empty else QIcon()
+        )
+
+    def _size_source_card(self):
+        empty = self.source_card.property("empty")
+        self.source_card.setMinimumHeight(
+            78 if empty and not self._compact_header else 0
+        )
+
+    def _refresh_footer_icon(self):
+        name = "lock"
+        if (
+            self.tabs.currentIndex() == 3
+            or self.snapshot.active_request_id
+            or self._validating_destination()
+        ):
+            name = "info"
+        elif self._conversion_warnings():
+            name = "warning"
+        elif self._destination_ready():
+            name = "ok"
+        self.footer_icon.setPixmap(
+            pixmap(name, 14, dark_mode=self.appearance_switch.isChecked())
+        )
+
+    def _validating_destination(self):
+        return self._pending_form is not None or self.snapshot.validation_pending
+
+    def _destination_ready(self):
+        return (
+            self.tabs.currentIndex() == 0
+            and not self._validating_destination()
+            and self.snapshot.reviewed is not None
+            and self.snapshot.destination_validation is not None
+            and self.snapshot.destination_validation.outcome == "valid"
+        )
+
+    def _conversion_warnings(self):
+        return (
+            self.tabs.currentIndex() == 0
+            and self.snapshot.conversion_primary_action == "convert_with_warnings"
+        )
+
     def submit(self, command):
         self.runner.submit(command)
 
     def _source_kind_changed(self, index):
         if not self._updating_api:
             self.submit(SetSourceKind(kind="local-api" if index == 1 else "brz"))
+
+    def _render_source(self, mode):
+        self.source_heading.setText("Vault to check" if mode == 2 else "Source")
+        selected = self.snapshot.vault if mode == 2 else self.snapshot.source
+        self.source_name.setText(
+            Path(selected).name
+            if selected
+            else "Choose a vault folder"
+            if mode == 2
+            else "Choose a BRZ archive"
+        )
+        self.source_hint.setVisible(not selected and mode != 2)
+        path_text = selected or ("No vault selected" if mode == 2 else "")
+        self.source_path.setPlainText(path_text)
+        self.source_path.setAccessibleName(
+            "Selected vault path" if mode == 2 else "Selected archive path"
+        )
+        self.source_path.setVisible(bool(path_text))
+        empty = not selected
+        if self.source_card.property("empty") != empty:
+            self.source_card.setProperty("empty", empty)
+            for widget in (self.source_card, self.choose, self.source_path):
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+        self._size_source_card()
+        self.choose.setText("Change…" if selected else "Browse…")
+        self.choose.setAccessibleName(
+            "Choose vault folder" if mode == 2 else "Choose source archive"
+        )
+        self.choose.setEnabled(
+            not self.snapshot.active_request_id and not self.snapshot.close_pending
+        )
+        self._refresh_source_icons()
 
     def _api_advanced_changed(self, expanded):
         if not expanded and any(
@@ -847,7 +1121,7 @@ class MainWindow(QMainWindow):
         )
 
     def _api_settings_edited(self, *_):
-        if self._updating_api or self.source_kind.currentIndex() != 1:
+        if self._updating_api or self.snapshot.source_kind != "local-api":
             return
         config, errors = api_configuration(
             self.snapshot.api_config or ApiAcquisitionConfig(),
@@ -881,20 +1155,23 @@ class MainWindow(QMainWindow):
             self.snapshot.active_request_id or self.snapshot.close_pending or locked
         )
         self._updating_api = True
-        self.source_kind.setCurrentIndex(
-            1 if self.snapshot.source_kind == "local-api" else 0
-        )
-        self.source_kind.setVisible(mode != 2)
-        self.source_kind.setEnabled(not busy)
+        kind_index = 1 if self.snapshot.source_kind == "local-api" else 0
+        self.source_group.button(kind_index).setChecked(True)
+        self.source_segments.setVisible(mode != 2)
+        self.source_segments.setEnabled(not busy)
         self.api_panel.setVisible(api)
         self.api_panel.setEnabled(not busy)
+        self.source_card.setVisible(
+            not api
+            or isinstance(self.snapshot.source_selection, LocalApiSourceSelection)
+        )
         self.choose.setVisible(not api)
         if api:
-            self.source_heading.setText("Source Brain")
+            self.heading.setText(OPERATIONS[0][2] if mode == 0 else "Inspect a Brain")
             self.explanation.setText(
-                "Convert a local API Brain into a new Obsidian vault."
+                "Convert a local Brain into a new Obsidian vault."
                 if mode == 0
-                else "Inspect a local API Brain without creating a vault."
+                else EXPLANATIONS[1]
             )
             self.api_refresh.setEnabled("list_brains" in self.snapshot.allowed_actions)
             self.api_brains.clear()
@@ -929,6 +1206,8 @@ class MainWindow(QMainWindow):
             self.source_name.setText(selected_name or "Choose an accessible Brain")
             self.source_path.setPlainText(selected_id or "No Brain selected")
             self.source_path.setAccessibleName("Selected Brain ID")
+            self.source_path.setVisible(bool(selected_id))
+            self.source_hint.hide()
             self.api_status.setText(
                 {
                     "idle": "Refresh accessible Brains, then choose one explicitly.",
@@ -946,10 +1225,6 @@ class MainWindow(QMainWindow):
             elif self.primary.text() == "Convert this archive":
                 self.primary.setText("Convert this Brain")
             self.primary.setAccessibleName(self.primary.text())
-            if not self.snapshot.result and not self.snapshot.active_request_id:
-                self.findings.setPlainText(
-                    "Inspect the selected Brain to see its planned contents. Nothing is written during inspection."
-                )
         self._updating_api = False
 
     def _focus_changed(self, previous, current):
@@ -1246,6 +1521,18 @@ class MainWindow(QMainWindow):
         )
         self.diagnostic_container.setVisible(expanded)
 
+    def _disclose_warnings(self, expanded):
+        self.warning_disclosure.setText(
+            ("▾ " if expanded else "▸ ") + self.warning_disclosure.accessibleName()
+        )
+        self.findings.setVisible(expanded)
+
+    def _disclose_pending(self, expanded):
+        self.pending_disclosure.setText(
+            ("▾ " if expanded else "▸ ") + self.pending_disclosure.accessibleName()
+        )
+        self.pending.setVisible(expanded and bool(self.pending.text()))
+
     def copy_details(self):
         return_focus = self.copy.hasFocus()
         self._diagnostic_busy = True
@@ -1357,6 +1644,8 @@ class MainWindow(QMainWindow):
             self.diagnostic_feedback.clear()
             self.diagnostic_path.clear()
             self.disclosure.setChecked(False)
+            self.warning_disclosure.setChecked(False)
+            self.pending_disclosure.setChecked(False)
             self._show_page(prepared.diagnostics)
         if self.snapshot.source != previous.source or self._pending_form == (
             self.snapshot.parent,
@@ -1413,8 +1702,6 @@ class MainWindow(QMainWindow):
             and not self.workbench.busy
             and "apply_update" in state.next_actions
         )
-        self.heading.setText("Review incoming update")
-        self.explanation.setText("Review the proposal and your decisions.")
         self.guidance.setText(self.workbench.status_text)
         if (
             state is not None
@@ -1438,6 +1725,203 @@ class MainWindow(QMainWindow):
             self.activity.setRange(0, 0)
         self.tabs.setEnabled(not (active or self.snapshot.active_request_id))
         self.workbench.setEnabled(not self.snapshot.active_request_id)
+        self._refresh_footer_icon()
+
+    def _build_results_panel(self, body):
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(8)
+        heading = QHBoxLayout()
+        self.result_heading = label("Inspection", "sectionTitle")
+        heading.addWidget(self.result_heading, 1)
+        self.result_status_pill = QWidget(objectName="resultStatusPill")
+        self.result_status_pill.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        status_row = QHBoxLayout(self.result_status_pill)
+        status_row.setContentsMargins(10, 4, 10, 4)
+        status_row.setSpacing(6)
+        self.result_status_icon = QLabel()
+        self.result_status_icon.setFixedSize(13, 13)
+        status_row.addWidget(self.result_status_icon)
+        self.result_status = label("", "resultStatus")
+        self.result_status.setWordWrap(False)
+        self.result_status.setSizePolicy(
+            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred
+        )
+        status_row.addWidget(self.result_status)
+        heading.addWidget(self.result_status_pill)
+        body.addLayout(heading)
+
+        self.result_prompt = QWidget(objectName="resultPrompt")
+        self.result_prompt.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        prompt = QHBoxLayout(self.result_prompt)
+        prompt.setContentsMargins(14, 14, 14, 14)
+        prompt.setSpacing(10)
+        self.result_prompt_icon = QLabel()
+        self.result_prompt_icon.setFixedSize(18, 18)
+        prompt.addWidget(self.result_prompt_icon)
+        self.result_prompt_text = label("", "resultPromptText")
+        prompt.addWidget(self.result_prompt_text, 1)
+        body.addWidget(self.result_prompt)
+
+        self.warning_notice = QWidget(objectName="warningNotice")
+        warning = QVBoxLayout(self.warning_notice)
+        warning.setContentsMargins(14, 7, 14, 7)
+        warning.setSpacing(2)
+        self.warning_summary = label("", "warningSummary")
+        warning.addWidget(self.warning_summary)
+        self.warning_disclosure = QPushButton(
+            "▸ Review affected files", objectName="warningDisclosure"
+        )
+        self.warning_disclosure.setAccessibleName("Review affected files")
+        self.warning_disclosure.setCheckable(True)
+        self.warning_disclosure.toggled.connect(self._disclose_warnings)
+        warning.addWidget(self.warning_disclosure, 0, Qt.AlignmentFlag.AlignLeft)
+        body.addWidget(self.warning_notice)
+
+        self.findings = PathText(name="findings")
+        self.findings.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.findings.setAccessibleName("Inspection findings")
+        body.addWidget(self.findings)
+        self.recovery_status = PathText(name="recoveryGuidance")
+        self.recovery_status.setAccessibleName("Conversion recovery guidance")
+        body.addWidget(self.recovery_status)
+        self._build_result_metrics()
+        body.addWidget(self.result_metrics)
+        self.result_summary = label("", "resultSummary")
+        body.addWidget(self.result_summary)
+        self.counts = label("", "muted")
+        body.addWidget(self.counts)
+
+        disclosure_row = QHBoxLayout()
+        self.pending = label("", "resultSummary")
+        self.pending_disclosure = QPushButton(
+            "▸ Pending checks", objectName="pendingDisclosure"
+        )
+        self.pending_disclosure.setAccessibleName("Pending checks")
+        self.pending_disclosure.setCheckable(True)
+        self.pending_disclosure.toggled.connect(self._disclose_pending)
+        disclosure_row.addWidget(self.pending_disclosure)
+        disclosure_row.addStretch()
+        self.disclosure = QPushButton(
+            "▸ Diagnostic details", objectName="diagnosticDisclosure"
+        )
+        self.disclosure.setCheckable(True)
+        self.disclosure.setAccessibleName("Diagnostic details")
+        self.disclosure.toggled.connect(self._disclose)
+        disclosure_row.addWidget(self.disclosure)
+        body.addLayout(disclosure_row)
+        body.addWidget(self.pending)
+        self._build_diagnostic_details(body)
+
+    def _build_diagnostic_details(self, body):
+        self.diagnostic_container = QWidget()
+        details = QVBoxLayout(self.diagnostic_container)
+        details.setContentsMargins(0, 0, 0, 0)
+        self.diagnostic_text = QPlainTextEdit()
+        self.diagnostic_text.setReadOnly(True)
+        self.diagnostic_text.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.diagnostic_text.setAccessibleName("Diagnostic report page")
+        self.diagnostic_text.setMinimumHeight(180)
+        details.addWidget(self.diagnostic_text)
+        self.next_page = QPushButton("Next diagnostic page")
+        self.next_page.clicked.connect(
+            lambda: self.runner.request_diagnostic_page(
+                self._next_offset or 0, self._diagnostic_generation
+            )
+        )
+        details.addWidget(self.next_page)
+        actions = QHBoxLayout()
+        self.copy = QPushButton("Copy details")
+        self.save = QPushButton("Save diagnostic report")
+        self.copy.clicked.connect(self.copy_details)
+        self.save.clicked.connect(self.save_diagnostic_report)
+        for button in (self.copy, self.save):
+            button.setEnabled(False)
+            button.setAccessibleName(button.text())
+            actions.addWidget(button)
+        actions.addStretch()
+        details.addLayout(actions)
+        self.diagnostic_feedback = label("", "muted")
+        self.diagnostic_feedback.setAccessibleName("Diagnostic action feedback")
+        details.addWidget(self.diagnostic_feedback)
+        self.diagnostic_path = PathText()
+        self.diagnostic_path.setAccessibleName("Diagnostic save target")
+        details.addWidget(self.diagnostic_path)
+        body.addWidget(self.diagnostic_container)
+        self.diagnostic_container.hide()
+
+    def _build_result_metrics(self):
+        self.result_metrics = MetricStrip()
+        row = QHBoxLayout(self.result_metrics)
+        row.setContentsMargins(0, 10, 0, 10)
+        row.setSpacing(0)
+        self._metric_fields = []
+        for field, name, glyph in CONTENT_COUNTS:
+            if self._metric_fields:
+                divider = QFrame(objectName="resultMetricDivider")
+                divider.setFrameShape(QFrame.Shape.NoFrame)
+                divider.setFixedWidth(1)
+                row.addWidget(divider)
+            metric = QHBoxLayout()
+            metric.setContentsMargins(5, 0, 5, 0)
+            metric.setSpacing(8)
+            metric_icon = QLabel(objectName="resultMetricIcon")
+            metric_icon.setFixedSize(21, 21)
+            metric.addStretch()
+            metric.addWidget(metric_icon)
+            fields = QVBoxLayout()
+            fields.setSpacing(1)
+            value = MetricValue()
+            caption = QLabel(objectName="resultMetricLabel")
+            caption.setTextFormat(Qt.TextFormat.PlainText)
+            caption.setWordWrap(True)
+            fields.addWidget(value)
+            fields.addWidget(caption)
+            self._metric_fields.append(
+                (field, name, glyph, metric_icon, value, caption)
+            )
+            self.result_metrics.metric_icons.append(metric_icon)
+            metric.addLayout(fields)
+            metric.addStretch()
+            row.addLayout(metric, 1)
+
+    def _apply_result_icons(self, dark_mode):
+        for _, _, glyph, metric_icon, value, _ in self._metric_fields:
+            metric_icon.setPixmap(pixmap(glyph, 21, dark_mode=dark_mode, accent=True))
+            value._elide()
+        self.result_prompt_icon.setPixmap(
+            pixmap("inspect", 18, dark_mode=dark_mode, accent=True)
+        )
+        self._refresh_result_status_icon(dark_mode)
+
+    def _refresh_result_status_icon(self, dark_mode):
+        glyph, role = {
+            "warning": ("warning", "warning_line"),
+            "success": ("ok", "success_text"),
+        }.get(self.result_status_pill.property("severity"), ("info", "muted"))
+        self.result_status_icon.setPixmap(
+            pixmap(glyph, 13, dark_mode=dark_mode, color_role=role)
+        )
+
+    def _empty_result_message(self, mode):
+        is_api = self.snapshot.source_kind == "local-api"
+        if self.snapshot.active_request_id:
+            noun = "Brain" if is_api else "archive"
+            heading = {
+                "check_vault": "Checking vault",
+                "list_brains": "Loading accessible Brains",
+                "convert_reviewed": f"Converting {'source' if is_api else noun}",
+            }.get(self.snapshot.busy_operation, f"Inspecting {noun}")
+            return heading + "\nPlease wait..."
+        if self.snapshot.feedback:
+            return self.snapshot.feedback
+        if mode == 2:
+            return "Choose an existing vault folder to check its current structure and conventions."
+        if is_api:
+            return "Inspect the selected Brain to preview its contents. Inspection is read-only."
+        return "Inspect the archive to preview notes, resources and categories before conversion."
 
     def _render_operation_results(self, mode):
         result = self.snapshot.result
@@ -1451,126 +1935,259 @@ class MainWindow(QMainWindow):
             else ""
         )
         self.vault_error.setVisible(bool(self.vault_error.text()))
-        severity = "info"
-        if self.snapshot.active_request_id:
-            self.findings.setPlainText(
-                (
-                    "Checking vault"
-                    if self.snapshot.busy_operation == "check_vault"
-                    else "Loading accessible Brains"
-                    if self.snapshot.busy_operation == "list_brains"
-                    else "Converting source"
-                    if self.snapshot.busy_operation == "convert_reviewed"
-                    and self.snapshot.source_kind == "local-api"
-                    else "Inspecting Brain"
-                    if self.snapshot.busy_operation == "inspect"
-                    and self.snapshot.source_kind == "local-api"
-                    else "Converting archive"
-                    if self.snapshot.busy_operation == "convert_reviewed"
-                    else "Inspecting archive"
-                )
-                + "\nPlease wait..."
+        current = result is not None and not (
+            self.snapshot.active_request_id or self.snapshot.feedback
+        )
+        self.disclosure.setVisible(
+            bool(result or self.snapshot.active_request_id or self.snapshot.feedback)
+        )
+        if current:
+            self._render_current_result(result, mode)
+            return
+        self.result_heading.setText("Vault check" if mode == 2 else "Inspection")
+        for widget in (
+            self.warning_notice,
+            self.result_status_pill,
+            self.result_metrics,
+            self.result_summary,
+            self.counts,
+            self.pending_disclosure,
+            self.pending,
+        ):
+            widget.hide()
+        message = self._empty_result_message(mode)
+        is_prompt = not (self.snapshot.active_request_id or self.snapshot.feedback)
+        self.result_prompt_text.setText(message if is_prompt else "")
+        self.result_prompt.setVisible(is_prompt)
+        self.findings.setPlainText(message)
+        self.findings.setVisible(not is_prompt)
+        self._set_result_severity("error" if self.snapshot.feedback else "info")
+
+    def _render_current_result(self, result, mode):
+        self.result_prompt.hide()
+        self.result_heading.setText(
+            {
+                "inspect": "Inspection results",
+                "convert_reviewed": "Conversion result",
+                "check_vault": "Vault check",
+            }.get(result.operation, "Inspection")
+        )
+        severity = result_severity(result)
+        title = TITLES.get(result.status, result.status)
+        badge = result_badge(result, severity)
+        self.result_status.setText(badge)
+        self.result_status.setAccessibleName(
+            badge if result.diagnostic_omission else title
+        )
+        self.result_status_pill.setVisible(bool(badge))
+        self._set_result_severity(severity)
+        self._render_result_messages(result, mode, severity, title, badge)
+        self._render_result_counts(result, severity)
+
+    def _render_result_messages(self, result, mode, severity, title, badge):
+        recovery = self.snapshot.recovery_findings if mode == 0 else ()
+        details = result_findings(result, recovery)
+        show_warning = severity == "warning"
+        self.warning_notice.setVisible(show_warning)
+        if show_warning:
+            self._render_warning_notice(result)
+        if result.diagnostic_omission:
+            omitted = result.diagnostic_omission.findings_count
+            details.insert(
+                0,
+                f"Diagnostic findings were omitted because the response limit was reached ({omitted:,} omitted).",
             )
-        elif self.snapshot.feedback:
-            self.findings.setPlainText(self.snapshot.feedback)
-            severity = "error"
-        elif result is not None:
-            self.findings.setPlainText(
-                TITLES.get(result.status, result.status)
-                + (
-                    "\nThis read-only check covers current vault structure and conventions. It does not repair files or prove preservation of source content."
-                    if result.operation == "check_vault"
-                    else ""
-                )
-                + (
-                    "\n"
-                    + "\n".join(
-                        f.message
-                        + (
-                            "\n"
-                            + (
-                                "Affected file: "
-                                if result.operation == "check_vault"
-                                else "Reported leftover: "
-                            )
-                            + f.path
-                            if f.path
-                            and not (mode == 0 and f in self.snapshot.recovery_findings)
-                            else ""
-                        )
-                        for f in result.findings[:100]
-                    )
-                    if result.findings
-                    else ""
-                    if result.operation == "check_vault"
-                    else "\nVerified publication. The generated vault has not been checked."
-                    if result.operation == "convert_reviewed"
-                    and result.publication.receipt_verified
-                    else "\nThe cause could not be identified. Open Diagnostic details and report the problem before another attempt."
-                    if result.operation == "convert_reviewed"
-                    else "\nThe cause could not be identified. Open Diagnostic details and report the problem before another attempt."
-                    if result.outcome in ("failed", "refused")
-                    else "\nReview the planned contents and pending checks below."
-                )
-                + (
-                    f"\n{len(result.findings) - 100} further findings are available in Diagnostic details."
-                    if len(result.findings) > 100
-                    else ""
-                )
-                + (
-                    "\nDiagnostic findings were omitted because the response limit was reached."
-                    if result.diagnostic_omission
-                    else ""
-                )
+        elif not details and severity == "error":
+            details.append(
+                "The cause could not be identified. Open Diagnostic details and report the problem before another attempt."
             )
-            severity = (
-                "warning"
-                if result.outcome in ("warnings", "issues")
-                else "error"
-                if result.outcome in ("refused", "failed")
-                else "info"
+        self.findings.setPlainText("\n\n".join([title, *details]))
+        self.findings.setVisible(
+            self.warning_disclosure.isChecked()
+            if show_warning
+            else bool(details or not badge)
+        )
+        summary = ""
+        if result.operation == "check_vault":
+            summary = "This read-only check covers current vault structure and conventions. It does not repair files or prove preservation of source content."
+        elif result.publication and result.publication.receipt_verified:
+            summary = "Publication verified. The generated vault has not been checked."
+        self.result_summary.setText(summary)
+        self.result_summary.setVisible(bool(summary))
+
+    def _render_warning_notice(self, result):
+        gap_codes = {"absent_payload", "source_gap", "approved_source_gap"}
+        codes = {finding.code for finding in result.findings}
+        unavailable = bool(codes) and codes <= gap_codes
+        published = bool(result.publication and result.publication.receipt_verified)
+        text = self._warning_summary_text(
+            result,
+            unavailable=unavailable,
+            has_gaps=bool(codes & gap_codes),
+            published=published,
+        )
+        self.warning_summary.setText("⚠  " + text)
+        self.warning_disclosure.setAccessibleName(
+            "Review affected files" if unavailable else "Review findings"
+        )
+        self.warning_disclosure.setVisible(
+            bool(result.findings or result.diagnostic_omission)
+        )
+        self.warning_disclosure.setText(
+            ("▾ " if self.warning_disclosure.isChecked() else "▸ ")
+            + self.warning_disclosure.accessibleName()
+        )
+
+    def _warning_summary_text(self, result, *, unavailable, has_gaps, published):
+        if result.diagnostic_omission:
+            return "Some findings were omitted. Open Diagnostic details for the available report."
+        elif unavailable and result.operation == "inspect":
+            return "Source content is unavailable. Conversion will list it in the migration report."
+        elif unavailable and published:
+            return "The migration report lists unavailable source content."
+        elif has_gaps:
+            return "Some source content is unavailable. Review the full findings."
+        elif not result.findings:
+            return "Warning details are unavailable."
+        elif result.operation == "check_vault":
+            return "Review the issues found in the vault."
+        return "Review the reported warnings."
+
+    def _set_result_severity(self, severity):
+        if self.result_status_pill.property("severity") == severity:
+            return
+        for widget in (self.findings, self.result_status_pill, self.result_status):
+            widget.setProperty("severity", severity)
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+        self._refresh_result_status_icon(self.appearance_switch.isChecked())
+
+    def _render_result_counts(self, result, severity):
+        verified = bool(result.publication and result.publication.receipt_verified)
+        checked_vault = result.operation == "check_vault"
+        content_counts = result.operation in ("inspect", "convert_reviewed")
+        show_metrics = content_counts and (severity != "error" or verified)
+        self.result_metrics.setVisible(show_metrics)
+        if show_metrics:
+            prefix = "Actual" if verified else "Planned"
+            for field, name, _, _, value, caption in self._metric_fields:
+                count = getattr(result.counts, f"{prefix.lower()}_{field}")
+                caption.setText(f"{prefix} {name}")
+                availability = "missing" if count is None else "known"
+                value.setAccessibleName(f"{prefix} {name}: {result_count(count)}")
+                if value.property("availability") != availability:
+                    value.setProperty("availability", availability)
+                    value.style().unpolish(value)
+                    value.style().polish(value)
+                value.set_value(result_count(count).capitalize())
+        count_summary = ""
+        if checked_vault:
+            count_summary = "    ".join(
+                f"{title}: {result_count(getattr(result.counts, field))}"
+                for field, title in VAULT_COUNTS
             )
-        else:
-            self.findings.setPlainText(
-                "Choose an existing vault folder to check its current structure and conventions. This read-only check does not repair files."
-                if mode == 2
-                else "Inspect the archive to see its planned contents. Nothing is written during inspection."
-            )
-        self.findings.setProperty("severity", severity)
-        self.findings.style().unpolish(self.findings)
-        self.findings.style().polish(self.findings)
-        self.counts.setText(
-            "    ".join(
-                f"{title}: {getattr(result.counts, name) if getattr(result.counts, name) is not None else 'unavailable'}"
-                for name, title in (
-                    ("inventory_files", "Inventory files"),
-                    ("markdown_files", "Markdown files"),
-                    ("base_files", "Base files"),
-                    ("read_markdown_files", "Markdown files read"),
-                    ("read_base_files", "Base files read"),
-                    ("category_notes", "Category notes"),
-                    ("imported_notes", "Imported notes"),
-                )
-            )
-            if result and result.operation == "check_vault"
-            else "\n".join(
-                (
-                    f"Planned notes: {result.counts.planned_notes if result.counts.planned_notes is not None else 'unavailable'}    Planned resources: {result.counts.planned_assets if result.counts.planned_assets is not None else 'unavailable'}",
-                    f"Planned categories: {result.counts.planned_category_notes if result.counts.planned_category_notes is not None else 'unavailable'}    Actual notes: {result.counts.actual_notes if result.counts.actual_notes is not None else 'unavailable'}",
-                )
-            )
-            if result
-            else ""
+        elif content_counts and not show_metrics:
+            count_summary = "\n".join(self._content_count_details(result, verified))
+        self.counts.setText(count_summary)
+        self.counts.setVisible(bool(count_summary))
+        check_list = [
+            CHECK_LABELS.get(check, "additional backend check")
+            for check in result.pending
+        ]
+        extra_counts = (
+            self._content_count_details(result, verified) if show_metrics else []
         )
         self.pending.setText(
-            "Pending: "
-            + "; ".join(
-                CHECK_LABELS.get(check, "additional backend check")
-                for check in result.pending
-            )
-            if result and result.pending
-            else ""
+            "\n".join([*(f"•  {check}" for check in check_list), *extra_counts])
         )
+        self.pending_disclosure.setAccessibleName(
+            "Pending checks" if check_list else "Count details"
+        )
+        self.pending_disclosure.setVisible(bool(self.pending.text()))
+        self._disclose_pending(self.pending_disclosure.isChecked())
+
+    def _content_count_details(self, result, verified):
+        rows = []
+        for prefix in ("Planned", "Actual"):
+            counts = []
+            for field, name, _ in CONTENT_COUNTS:
+                value = (
+                    getattr(result.counts, f"{prefix.lower()}_{field}")
+                    if prefix == "Planned" or verified
+                    else None
+                )
+                counts.append(f"{prefix} {name}: {result_count(value)}")
+            rows.append("    ".join(counts))
+        return rows
+
+    def _render_recovery(self, mode, publication, published):
+        retry = "retry" in self.snapshot.allowed_actions and (
+            self.snapshot.retry_operation == "check_vault"
+            and mode == 2
+            or self.snapshot.retry_operation == "inspect"
+            and mode != 2
+            or self.snapshot.retry_operation == "convert_reviewed"
+            and mode == 0
+        )
+        emphasize_recovery = (mode == 0 and published) or retry
+        self.primary.setVisible(not emphasize_recovery)
+        if self.recovery.property("prominent") != emphasize_recovery:
+            self.recovery.setProperty("prominent", emphasize_recovery)
+            self.recovery.style().unpolish(self.recovery)
+            self.recovery.style().polish(self.recovery)
+        self.recovery.setVisible(
+            retry
+            or mode == 0
+            and any(
+                action in self.snapshot.allowed_actions
+                for action in ("start_another_conversion", "review_destination")
+            )
+        )
+        self.recovery.setText(
+            "I reviewed the destination"
+            if mode == 0 and "review_destination" in self.snapshot.allowed_actions
+            else {
+                "inspect": "Inspect again",
+                "convert_reviewed": "Retry conversion",
+                "check_vault": "Retry check",
+            }.get(self.snapshot.retry_operation, "Retry")
+            if retry
+            else "Start another conversion"
+        )
+        self.recovery.setAccessibleName(self.recovery.text())
+        recovery = []
+        if publication is not None and publication.state == "unknown":
+            recovery.append(
+                "Publication status unknown. Previous destination: "
+                + (publication.destination or "unavailable")
+                + "\nReview that destination before acknowledging. Acknowledgment does not establish publication. Inspect the current source and validate a usable destination before another attempt."
+            )
+        recovery.extend(
+            finding.message
+            + ("\nReported leftover: " + finding.path if finding.path else "")
+            for finding in self.snapshot.recovery_findings
+        )
+        self.recovery_status.setPlainText("\n".join(recovery))
+        self.recovery_status.setVisible(mode == 0 and bool(recovery))
+
+    def _render_published_heading(self):
+        result = self.snapshot.result
+        heading = "Published vault"
+        if result is not None and not self.snapshot.feedback:
+            severity = result_severity(result)
+            if result.operation == "check_vault":
+                heading = {
+                    "error": "Check could not complete",
+                    "warning": "Review vault check",
+                }.get(severity, "Vault check")
+            elif result.operation == "convert_reviewed":
+                heading = {
+                    "error": "Follow-up error",
+                    "warning": "Vault created with warnings",
+                    "success": "Vault created",
+                }.get(severity, heading)
+        self.heading.setText(heading)
+        self.explanation.setText("Publication was verified. Review the results below.")
 
     def _render(self, *_):
         reviewing = self.tabs.currentIndex() == 3
@@ -1587,30 +2204,9 @@ class MainWindow(QMainWindow):
         self.findings.setAccessibleName(
             "Check findings" if mode == 2 else "Inspection findings"
         )
-        self.heading.setText(self.tabs.tabText(mode))
+        self.heading.setText(OPERATIONS[mode][2])
         self.explanation.setText(EXPLANATIONS[mode])
-        self.source_heading.setText("Vault to check" if mode == 2 else "Source archive")
-        selected = self.snapshot.vault if mode == 2 else self.snapshot.source
-        self.source_name.setText(
-            Path(selected).name
-            if selected
-            else "Choose a vault folder"
-            if mode == 2
-            else "Choose a BRZ archive"
-        )
-        self.source_path.setPlainText(
-            selected or ("No vault selected" if mode == 2 else "No archive selected")
-        )
-        self.source_path.setAccessibleName(
-            "Selected vault path" if mode == 2 else "Selected archive path"
-        )
-        self.choose.setText("Change…" if selected else "Choose…")
-        self.choose.setAccessibleName(
-            "Choose vault folder" if mode == 2 else "Choose source archive"
-        )
-        self.choose.setEnabled(
-            not self.snapshot.active_request_id and not self.snapshot.close_pending
-        )
+        self._render_source(mode)
         self.tabs.setEnabled(not self.snapshot.active_request_id)
         self.activity.setVisible(
             bool(self.snapshot.active_request_id or self.snapshot.validation_request_id)
@@ -1648,6 +2244,7 @@ class MainWindow(QMainWindow):
             }[primary_action]
         )
         self.primary.setAccessibleName(self.primary.text())
+        self.primary.setToolTip("")
         publication = self.snapshot.publication
         published = publication is not None and publication.receipt_verified
         for action, button in self.open_buttons.items():
@@ -1662,49 +2259,7 @@ class MainWindow(QMainWindow):
             or publication.state == "unknown"
             and not self.snapshot.destination_review_acknowledged
         )
-        retry = "retry" in self.snapshot.allowed_actions and (
-            self.snapshot.retry_operation == "check_vault"
-            and mode == 2
-            or self.snapshot.retry_operation == "inspect"
-            and mode != 2
-            or self.snapshot.retry_operation == "convert_reviewed"
-            and mode == 0
-        )
-        self.primary.setVisible(not (mode == 0 and published) and not retry)
-        self.recovery.setVisible(
-            retry
-            or mode == 0
-            and any(
-                action in self.snapshot.allowed_actions
-                for action in ("start_another_conversion", "review_destination")
-            )
-        )
-        self.recovery.setText(
-            "I reviewed the destination"
-            if mode == 0 and "review_destination" in self.snapshot.allowed_actions
-            else {
-                "inspect": "Inspect again",
-                "convert_reviewed": "Retry conversion",
-                "check_vault": "Retry check",
-            }.get(self.snapshot.retry_operation, "Retry")
-            if retry
-            else "Start another conversion"
-        )
-        self.recovery.setAccessibleName(self.recovery.text())
-        recovery = []
-        if publication is not None and publication.state == "unknown":
-            recovery.append(
-                "Publication status unknown. Previous destination: "
-                + (publication.destination or "unavailable")
-                + "\nReview that destination before acknowledging. Acknowledgment does not establish publication. Inspect the current source and validate a usable destination before another attempt."
-            )
-        recovery.extend(
-            finding.message
-            + ("\nReported leftover: " + finding.path if finding.path else "")
-            for finding in self.snapshot.recovery_findings
-        )
-        self.recovery_status.setPlainText("\n".join(recovery))
-        self.recovery_status.setVisible(mode == 0 and bool(recovery))
+        self._render_recovery(mode, publication, published)
         if mode != 2 and locked:
             self.choose.setEnabled(False)
         if mode == 0 and self.snapshot.conversion_primary_action:
@@ -1730,7 +2285,10 @@ class MainWindow(QMainWindow):
         )
         if self._pending_form is None:
             self.vault_name.setText(self.snapshot.vault_name)
-            self.parent_path.setText(self.snapshot.parent or "")
+            parent = self.snapshot.parent or ""
+            if self.parent_path.text() != parent:
+                self.parent_path.setText(parent)
+                self.parent_path.setCursorPosition(0)
         errors = () if self._pending_form else self.snapshot.field_errors
         for widget, field in (
             (self.parent_error, "parent"),
@@ -1751,13 +2309,16 @@ class MainWindow(QMainWindow):
                 )
             )
             widget.setVisible(bool(widget.text()))
-        validating = self._pending_form is not None or self.snapshot.validation_pending
+        validating = self._validating_destination()
         self.destination_path.setPlainText(
             self.snapshot.destination
             if self.snapshot.destination and not validating
             else "Complete path unavailable"
             if not validating
             else "Waiting for destination validation…"
+        )
+        self.destination_path_line.setVisible(
+            bool(self.snapshot.destination or validating)
         )
         validation = self.snapshot.destination_validation
         self.validation_status.setText(
@@ -1766,8 +2327,6 @@ class MainWindow(QMainWindow):
             else "Destination looks valid. Final checks run during conversion."
             if validation and validation.outcome == "valid"
             else ""
-            if validation and validation.outcome == "failed"
-            else ""
             if validation
             else "Review the destination and validate a corrected choice before another conversion."
             if publication is not None
@@ -1775,9 +2334,18 @@ class MainWindow(QMainWindow):
             if errors
             else "Choose an output parent folder."
         )
-        self.validation_status.setVisible(bool(self.validation_status.text()))
+        destination_ready = self._destination_ready()
+        self.validation_status.setVisible(
+            bool(self.validation_status.text()) and not destination_ready
+        )
+        body_margins = self._body.contentsMargins()
+        body_margins.setBottom(10 if destination_ready else 20)
+        self._body.setContentsMargins(body_margins)
         self._render_operation_results(mode)
         self._render_api(mode, locked)
+        if mode == 0 and published:
+            self._render_published_heading()
+        self._refresh_footer_icon()
         self._elapsed()
 
     def _present_review(self, state):
@@ -1828,12 +2396,22 @@ class MainWindow(QMainWindow):
             self.guidance.setText(
                 "Checking does not change the selected vault."
                 if self.tabs.currentIndex() == 2
+                else "Checking destination…"
+                if self.tabs.currentIndex() == 0 and self._validating_destination()
                 else "Verified vault created. Review the published path and any reported follow-up error."
                 if self.snapshot.publication is not None
                 and self.snapshot.publication.receipt_verified
                 else "Review the destination before another attempt. Publication could not be established."
                 if self.snapshot.publication is not None
                 and self.snapshot.publication.state == "unknown"
+                else (
+                    "Destination looks valid. Review source warnings before converting."
+                    if self._destination_ready()
+                    else "Review source warnings before converting."
+                )
+                if self._conversion_warnings()
+                else "Destination looks valid. Final checks run during conversion."
+                if self._destination_ready()
                 else "Inspection and preliminary validation are read-only."
             )
 

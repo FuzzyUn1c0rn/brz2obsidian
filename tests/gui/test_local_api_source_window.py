@@ -10,7 +10,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPushButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QLineEdit,
+    QPushButton,
+    QToolButton,
+)
 
 from tests.support.local_api import BRAIN, KEY, api_server
 
@@ -27,6 +33,12 @@ def until(app, condition):
 
 def control(window, kind, name):
     return next(w for w in window.findChildren(kind) if w.accessibleName() == name)
+
+
+def source_choice(window, name):
+    choice = control(window, QToolButton, name)
+    assert choice.isVisible()
+    return choice
 
 
 def test_advanced_defaults_validation_and_delayed_listing_stay_responsive(monkeypatch):
@@ -46,9 +58,12 @@ def test_advanced_defaults_validation_and_delayed_listing_stay_responsive(monkey
         window = MainWindow()
         window.show()
         try:
-            kind = control(window, QComboBox, "Source kind")
-            kind.setCurrentIndex(1)
+            kind = source_choice(window, "Local API")
+            archive = source_choice(window, "BRZ archive")
+            assert archive.isChecked() and not kind.isChecked()
+            kind.click()
             until(app, lambda: window.snapshot.source_kind == "local-api")
+            assert kind.isChecked() and not archive.isChecked()
             control(window, QLineEdit, "Local API address").setText(address)
             advanced = control(window, QPushButton, "Advanced API limits")
             assert not control(window, QLineEdit, "Initial result limit").isVisible()
@@ -76,7 +91,8 @@ def test_advanced_defaults_validation_and_delayed_listing_stay_responsive(monkey
                     entered.is_set() and window.snapshot.busy_operation == "list_brains"
                 ),
             )
-            assert not refresh.isEnabled() and not kind.isEnabled()
+            assert not refresh.isEnabled()
+            assert not kind.isEnabled() and not archive.isEnabled()
             assert not control(
                 window, QLineEdit, "Maximum total capture bytes"
             ).isEnabled()
@@ -89,8 +105,9 @@ def test_advanced_defaults_validation_and_delayed_listing_stay_responsive(monkey
             assert window.snapshot.source_selection is None
             assert "not an atomic snapshot" in window.api_consistency.text()
             assert "Conversion acquires again" in window.api_consistency.text()
-            kind.setCurrentIndex(0)
+            archive.click()
             until(app, lambda: window.snapshot.source_kind == "brz")
+            assert archive.isChecked() and not kind.isChecked()
             assert control(window, QPushButton, "Choose source archive").isVisible()
         finally:
             release.set()
@@ -115,7 +132,7 @@ def test_real_worker_gui_publishes_only_after_api_review_and_destination(
         window = MainWindow()
         window.show()
         try:
-            control(window, QComboBox, "Source kind").setCurrentIndex(1)
+            source_choice(window, "Local API").click()
             until(app, lambda: window.snapshot.source_kind == "local-api")
             control(window, QLineEdit, "Local API address").setText(address)
             until(app, lambda: window.snapshot.api_config.api_url == address)
@@ -163,7 +180,7 @@ def test_failed_api_refresh_shows_safe_guidance_and_retries_same_selection(monke
         window = MainWindow()
         window.show()
         try:
-            control(window, QComboBox, "Source kind").setCurrentIndex(1)
+            source_choice(window, "Local API").click()
             until(app, lambda: window.snapshot.source_kind == "local-api")
             control(window, QLineEdit, "Local API address").setText(address)
             until(app, lambda: window.snapshot.api_config.api_url == address)

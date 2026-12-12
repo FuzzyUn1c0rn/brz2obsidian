@@ -320,6 +320,14 @@ def test_conversion_outcomes_render_receipt_path_or_retained_inputs_without_infe
         )
         assert name.isVisible() is not published
         if published:
+            heading = next(
+                item
+                for item in window.findChildren(QLabel, "heading")
+                if item.isVisible()
+            )
+            assert heading.text() == (
+                "Follow-up error" if outcome == "late_error" else title
+            )
             path_view = next(
                 label
                 for label in window.findChildren(QTextEdit)
