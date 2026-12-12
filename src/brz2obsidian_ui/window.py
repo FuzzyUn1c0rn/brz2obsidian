@@ -503,6 +503,7 @@ class MainWindow(QMainWindow):
         self._header_layout.setHorizontalSpacing(18)
         self._header_layout.setVerticalSpacing(0)
         self._header_layout.setColumnStretch(1, 1)
+        self._header_layout.setRowMinimumHeight(0, 40)
         self._brand = QWidget(objectName="brandGroup")
         brand_row = QHBoxLayout(self._brand)
         brand_row.setContentsMargins(0, 0, 0, 0)

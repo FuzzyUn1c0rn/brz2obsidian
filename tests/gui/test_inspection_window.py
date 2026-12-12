@@ -8,7 +8,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAccessible, QFontDatabase
+from PySide6.QtGui import QAccessible, QFontDatabase, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -34,6 +34,18 @@ def until(app, condition):
         app.processEvents()
         if monotonic() > deadline:
             pytest.fail("GUI condition did not complete")
+
+
+def assert_header_divider(header, tabs, divider, accent):
+    image = QImage(header.size(), QImage.Format.Format_RGB32)
+    header.render(image)
+    active = tabs.tabRect(tabs.currentIndex()).translated(tabs.pos())
+    bottom = image.height() - 1
+    for x in range(image.width()):
+        expected = accent if active.left() <= x <= active.right() else divider
+        assert image.pixelColor(x, bottom).name() == expected, x
+    for y in range(bottom - 2, bottom + 1):
+        assert image.pixelColor(active.center().x(), y).name() == accent
 
 
 @pytest.mark.parametrize("anchor", ("middle", "bottom"))
@@ -84,6 +96,7 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
             header.mapTo(window, header.rect().bottomLeft()).y()
             < heading.mapTo(window, heading.rect().topLeft()).y()
         )
+        assert_header_divider(header, tabs, "#e6e4ef", "#6443d6")
         window.resize(window.minimumSize())
         app.processEvents()
         tabs.setFocus()
@@ -124,6 +137,7 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
         assert accessible.state().checked
         assert accessible.text(QAccessible.Text.Name) == "Switch to Light mode"
         assert surround.grab().toImage().pixelColor(2, 2).name() == "#1a1923"
+        assert_header_divider(header, tabs, "#343341", "#b6a1ff")
         assert tabs.currentIndex() == 0 and window.snapshot == before
         assert scroll.value() == (scroll.maximum() if at_bottom else position)
         assert edit.hasFocus() and edit.selectedText() == "Selected"

@@ -130,6 +130,7 @@ QFrame#sheet { background: $sheet; border: none; }
 QWidget#header, QStatusBar { background: $chrome; }
 QWidget#footer { background: $faint; }
 QWidget#header { border-bottom: 1px solid $divider; }
+QWidget#brandGroup { background: transparent; }
 QWidget#footer { border-top: 1px solid $divider; }
 QFrame#divider { background: $divider; border: none; min-height: 1px; max-height: 1px; }
 QLabel#brand { color: $text; font-size: 12pt; font-weight: 600; }
@@ -185,12 +186,20 @@ QMenu, QToolTip { background: $chrome; color: $text; border: 1px solid $field_bo
 QMenu::item:selected:enabled { background: $accent; color: $on_accent; }
 QMenu::item:disabled { color: $disabled_text; }
 QLabel#fieldError { color: $error_text; }
-QTabBar::tab { padding: 12px 13px; border-bottom: 3px solid transparent; color: $muted; }
-QTabBar, QTabBar::tab { background: $chrome; }
-QTabBar:focus { border: 1px solid $accent; }
-QTabBar::tab:hover:enabled { background: $hover; }
-QTabBar::tab:selected { border-bottom: 3px solid $accent; color: $accent; font-weight: 600; }
+QTabBar, QTabBar::tab { background: transparent; }
+QTabBar::tab {
+    padding: 0 13px 2px;
+    border-bottom: 1px solid transparent;
+    color: $muted;
+    font-weight: 500;
+}
+QTabBar::tab:hover:enabled { background: $hover; background-clip: padding; }
+QTabBar::tab:selected { padding-bottom: 0; border-bottom: 3px solid $accent; color: $accent; }
+QTabBar::tab:selected:focus { background: $selection; }
 QTabBar::tab:disabled:!selected { color: $disabled_text; }
+QTabBar#operationTabs[compact="true"]::tab { padding-left: 10px; padding-right: 10px; }
+QTabBar#operationTabs[stacked="false"]::tab { min-height: 63px; max-height: 63px; }
+QTabBar#operationTabs[stacked="true"]::tab { min-height: 39px; max-height: 39px; }
 QCheckBox:disabled { color: $disabled_text; }
 QToolButton#appearanceSwitch {
     background: $selection;
@@ -228,9 +237,6 @@ QPushButton#parentBrowse { border: none; background: transparent; color: $accent
 QPushButton#parentBrowse:hover:enabled { background: $selection; }
 QPushButton#parentBrowse:focus { border: 2px solid $accent; }
 QPushButton#parentBrowse:disabled { background: $disabled; color: $disabled_text; }
-QTabBar#operationTabs[compact="true"]::tab { padding-left: 4px; padding-right: 4px; }
-QTabBar#operationTabs[stacked="false"]::tab { min-height: 63px; max-height: 63px; padding-top: 0; padding-bottom: 0; }
-QTabBar#operationTabs[stacked="true"]::tab { min-height: 39px; max-height: 39px; padding-top: 0; padding-bottom: 0; }
 QFrame#sourceCard[empty="true"] QPushButton#sourceChoose { background: $accent; color: $on_accent; border-color: $accent; font-weight: 600; }
 QFrame#sourceCard[empty="true"] QPushButton#sourceChoose:hover:enabled { background: $accent_hover; border-color: $accent_hover; }
 QFrame#sourceCard[empty="true"] QPushButton#sourceChoose:disabled { background: $disabled; color: $disabled_text; border-color: $divider; }
