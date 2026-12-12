@@ -188,18 +188,22 @@ QMenu::item:disabled { color: $disabled_text; }
 QLabel#fieldError { color: $error_text; }
 QTabBar, QTabBar::tab { background: transparent; }
 QTabBar::tab {
-    padding: 0 13px 2px;
+    padding: 2px 13px;
     border-bottom: 1px solid transparent;
     color: $muted;
     font-weight: 500;
 }
 QTabBar::tab:hover:enabled { background: $hover; background-clip: padding; }
 QTabBar::tab:selected { padding-bottom: 0; border-bottom: 3px solid $accent; color: $accent; }
-QTabBar::tab:selected:focus { background: $selection; }
+QTabBar::tab:selected:focus {
+    background: $selection;
+    padding-top: 0;
+    border-top: 2px solid $accent;
+}
 QTabBar::tab:disabled:!selected { color: $disabled_text; }
 QTabBar#operationTabs[compact="true"]::tab { padding-left: 10px; padding-right: 10px; }
-QTabBar#operationTabs[stacked="false"]::tab { min-height: 63px; max-height: 63px; }
-QTabBar#operationTabs[stacked="true"]::tab { min-height: 39px; max-height: 39px; }
+QTabBar#operationTabs[stacked="false"]::tab { min-height: 61px; max-height: 61px; }
+QTabBar#operationTabs[stacked="true"]::tab { min-height: 37px; max-height: 37px; }
 QCheckBox:disabled { color: $disabled_text; }
 QToolButton#appearanceSwitch {
     background: $selection;
