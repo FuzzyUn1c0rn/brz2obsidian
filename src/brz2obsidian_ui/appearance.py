@@ -19,6 +19,7 @@ LIGHT = {
     "field": "#ffffff",
     "divider": "#e6e4ef",
     "field_border": "#cdcbdc",
+    "queue_focus": "#9085b3",
     "text": "#211f33",
     "muted": "#615f76",
     "accent": "#6443d6",
@@ -48,6 +49,7 @@ DARK = {
     "field": "#211f2c",
     "divider": "#343341",
     "field_border": "#504e63",
+    "queue_focus": "#736699",
     "text": "#f4f2fe",
     "muted": "#b6b3ca",
     "accent": "#b6a1ff",
@@ -199,19 +201,22 @@ QToolButton#appearanceSwitch {
 QToolButton#appearanceSwitch:hover { background: $hover; border-color: $accent; }
 QToolButton#appearanceSwitch:focus { border: 2px solid $accent; }
 QScrollArea { border: none; }
-QListWidget#reviewQueue { background: $sheet; border: 2px solid transparent; padding: 2px; }
-QListWidget#reviewQueue:focus { border-color: $accent; }
+QListWidget#reviewQueue {
+    background: $sheet;
+    border: 1px solid transparent;
+    padding: 3px;
+    outline: none;
+}
+QListWidget#reviewQueue:focus { border-color: $queue_focus; }
 QListWidget#reviewQueue::item {
-    padding: 10px 3px 10px 2px;
-    border-left: 3px solid transparent;
-    border-radius: 4px;
+    padding: 10px 3px 10px 7px;
+    border-radius: 8px;
 }
 QListWidget#reviewQueue::item:selected {
     background: $selection;
-    color: $text;
-    border-left-color: $accent;
+    color: $accent;
 }
-QListWidget#reviewQueue::item:hover:!selected { background: $hover; }
+QListWidget#reviewQueue::item:hover:!selected { background: $faint; }
 
 QLabel#sourceHint, QTextEdit#destinationPath { color: $muted; }
 QTextEdit#destinationPath { background: transparent; border: none; padding: 0; font-family: Consolas; font-size: 9pt; }
