@@ -9,11 +9,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QLineEdit
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
 
 from brz2obsidian_ui.window import MainWindow
 from tests.gui.test_conversion_window import window_text
 from tests.gui.test_inspection_window import until
+from tests.gui.test_local_api_source_window import source_choice
 
 pytestmark = pytest.mark.gui
 
@@ -27,7 +28,7 @@ def test_api_errors_identify_the_field_and_clear_after_correction():
     window = MainWindow()
     window.show()
     try:
-        control(window, QComboBox, "Source kind").setCurrentIndex(1)
+        source_choice(window, "Local API").click()
         until(app, lambda: window.snapshot.source_kind == "local-api")
         address = control(window, QLineEdit, "Local API address")
         address.setFocus()
@@ -53,10 +54,16 @@ def test_api_errors_identify_the_field_and_clear_after_correction():
 def test_api_limits_have_specific_feedback_and_reveal_collapsed_fields():
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
+    window.resize(window.minimumSize())
     window.show()
     try:
-        window.source_kind.setCurrentIndex(1)
+        archive = source_choice(window, "BRZ archive")
+        local_api = source_choice(window, "Local API")
+        assert archive.isChecked() and not local_api.isChecked()
+        local_api.setFocus()
+        QTest.keyClick(local_api, Qt.Key.Key_Space)
         until(app, lambda: window.snapshot.source_kind == "local-api")
+        assert local_api.isChecked() and not archive.isChecked()
         cases = [
             (
                 "Local API address",
@@ -182,6 +189,7 @@ def test_vault_name_paste_feedback_is_immediate_and_conversion_waits_for_correct
         name.selectAll()
         QTest.keyClicks(name, "CON")
         assert error.text() == "“CON” is reserved. Choose another name."
+        assert "Destination looks valid" not in window_text(window)
         assert not window.primary.isEnabled()
         for value, message in [
             ("tail.", "Remove the final dot."),
@@ -207,6 +215,7 @@ def test_vault_name_paste_feedback_is_immediate_and_conversion_waits_for_correct
         )
         assert not error.isVisible()
         assert window.primary.isEnabled()
+        assert "Destination looks valid" in window_text(window)
         assert (
             window.validation_status.text()
             == "Destination looks valid. Final checks run during conversion."

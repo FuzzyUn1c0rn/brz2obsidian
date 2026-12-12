@@ -299,8 +299,13 @@ def test_post_conversion_check_uses_published_folder_with_real_worker(
         assert window.snapshot.result.status == "check_issues"
         assert window.snapshot.publication.receipt_verified
         assert note.read_bytes() == original
+        status = named_label(window, "Check completed — issues found")
+        assert status.isVisible() and status.text() == "Issues found"
+        assert "BODY canary" not in window_text(window)
+        button(window, "Review findings").click()
         text = window_text(window)
         assert "Check completed — issues found" in text
+        assert "Affected file: Control.md" in text
         assert "BODY canary" not in text
         assert requested == []
     finally:

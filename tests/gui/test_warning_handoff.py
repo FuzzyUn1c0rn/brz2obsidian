@@ -64,7 +64,7 @@ def test_real_standalone_warning_carry_requires_explicit_warning_action(tmp_path
     import sys
     from pathlib import Path
 
-    from PySide6.QtWidgets import QCheckBox, QTextEdit
+    from PySide6.QtWidgets import QCheckBox, QLabel, QTextEdit
 
     from brz2obsidian.application.contracts import InspectCommand, SelectSource
     from brz2obsidian.application.transport import Supervisor
@@ -104,9 +104,29 @@ def test_real_standalone_warning_carry_requires_explicit_warning_action(tmp_path
         action(window, "Convert this archive").click()
         until(app, lambda: tabs.currentIndex() == 0)
         assert window.snapshot.reviewed == reviewed and window.snapshot.result == result
-        panel = window.findChild(QTextEdit, "findings").toPlainText()
+        visible_labels = [
+            label for label in window.findChildren(QLabel) if label.isVisible()
+        ]
+        assert any(label.text() == "4 warnings" for label in visible_labels)
+        assert any(
+            "Source content is unavailable" in label.text() for label in visible_labels
+        )
+        assert {
+            "Planned notes: 9",
+            "Planned resources: 11",
+            "Planned categories: 1",
+        } <= {label.accessibleName() for label in visible_labels}
+        affected = action(window, "Review affected files")
+        assert affected.isVisible() and not affected.isChecked()
+        findings = window.findChild(QTextEdit, "findings")
+        assert not findings.isVisible()
+        affected.click()
+        assert findings.isVisible()
+        panel = findings.toPlainText()
         assert "Inspection completed — source warnings" in panel
         assert all(finding.message in panel for finding in result.findings)
+        assert panel.count('Attachment: "Notes.md".') == 1
+        assert "2 occurrences" in panel
         assert window.snapshot.publication is None
         window.parent_selected(parent.as_posix())
         until(app, lambda: window.snapshot.destination_validation is not None)
@@ -123,11 +143,13 @@ def test_real_standalone_warning_carry_requires_explicit_warning_action(tmp_path
         assert window.snapshot.result.status == "conversion_created_with_warnings"
         assert window.snapshot.publication.receipt_verified
         assert any(
-            "Vault created with warnings" in text.toPlainText()
-            for text in window.findChildren(QTextEdit)
+            label.isVisible() and label.text() == "Vault created with warnings"
+            for label in window.findChildren(QLabel)
         )
+        action(window, "Review affected files").click()
+        assert findings.isVisible()
         assert all(
-            finding.message in window.findChild(QTextEdit, "findings").toPlainText()
+            finding.message in findings.toPlainText()
             for finding in window.snapshot.result.findings
         )
         assert next(

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QLineEdit, QPushB
 
 from brz2obsidian.application.operations import Operations
 from brz2obsidian_ui.window import MainWindow
-from tests.gui.test_local_api_source_window import control, until
+from tests.gui.test_local_api_source_window import control, source_choice, until
 from tests.support.local_api import KEY, api_server
 
 pytestmark = pytest.mark.gui
@@ -21,7 +21,7 @@ def test_total_capture_field_preserves_large_values_and_requires_correction():
     window = MainWindow()
     window.show()
     try:
-        control(window, QComboBox, "Source kind").setCurrentIndex(1)
+        source_choice(window, "Local API").click()
         until(app, lambda: window.snapshot.source_kind == "local-api")
         field = control(window, QLineEdit, "Maximum total capture bytes")
         toggle = control(window, QPushButton, "Advanced API limits")
@@ -73,7 +73,7 @@ def test_capture_setting_retires_review_and_reinspection_binds_new_budget(
         window = MainWindow()
         window.show()
         try:
-            control(window, QComboBox, "Source kind").setCurrentIndex(1)
+            source_choice(window, "Local API").click()
             until(app, lambda: window.snapshot.source_kind == "local-api")
             control(window, QLineEdit, "Local API address").setText(address)
 

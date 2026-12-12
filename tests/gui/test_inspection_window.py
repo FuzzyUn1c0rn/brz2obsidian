@@ -8,11 +8,12 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAccessible
+from PySide6.QtGui import QAccessible, QFontDatabase
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
+    QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
@@ -40,9 +41,14 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
     from brz2obsidian_ui.window import MainWindow
 
     app = QApplication.instance() or QApplication([])
+    font_id = None
+    if os.name == "nt":
+        font_id = QFontDatabase.addApplicationFont(
+            str(Path(os.environ["WINDIR"]) / "Fonts" / "segoeui.ttf")
+        )
+        assert font_id >= 0
     window = MainWindow()
     try:
-        window.resize(window.minimumSize())
         window.show()
         app.processEvents()
         header = window.findChild(QWidget, "header")
@@ -50,8 +56,43 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
         switch = control(header, QAbstractButton, "Switch to Dark mode")
         accessible = QAccessible.queryAccessibleInterface(switch)
         surround = window.findChild(QWidget, "surround")
+        brand = next(
+            item
+            for item in header.findChildren(QLabel)
+            if item.text() == "brz2obsidian"
+        )
+        assert brand.mapTo(header, brand.rect().topRight()).x() < tabs.geometry().left()
+        assert tabs.geometry().right() < switch.geometry().left()
+        assert (
+            tabs.geometry().top()
+            <= switch.geometry().center().y()
+            <= tabs.geometry().bottom()
+        )
+        assert [tabs.tabText(index) for index in range(tabs.count())] == [
+            "Convert",
+            "Inspect",
+            "Check vault",
+            "Update vault",
+        ]
+        assert all(not tabs.tabIcon(index).isNull() for index in range(tabs.count()))
+        heading = next(
+            item
+            for item in surround.findChildren(QLabel)
+            if item.text() == "Create a vault"
+        )
+        assert (
+            header.mapTo(window, header.rect().bottomLeft()).y()
+            < heading.mapTo(window, heading.rect().topLeft()).y()
+        )
+        window.resize(window.minimumSize())
+        app.processEvents()
+        tabs.setFocus()
         for index in (1, 2, 3, 0):
-            tabs.setCurrentIndex(index)
+            if index:
+                QTest.keyClick(tabs, Qt.Key.Key_Right)
+            else:
+                tabs.setCurrentIndex(index)
+            assert tabs.currentIndex() == index
             assert switch.isVisible() and switch.isEnabled()
 
         edit = control(window, QLineEdit, "Vault name")
@@ -74,14 +115,15 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
         assert accessible.text(QAccessible.Text.Name) == "Switch to Dark mode"
         assert header.width() // 2 < switch.geometry().right() < header.width()
         assert switch.geometry().bottom() < tabs.geometry().top()
+        assert tabs.tabRect(tabs.count() - 1).right() < tabs.width()
         assert not accessible.state().checked
-        assert surround.grab().toImage().pixelColor(2, 2).name() == "#f6f6f6"
+        assert surround.grab().toImage().pixelColor(2, 2).name() == "#ffffff"
 
         QTest.mouseClick(switch, Qt.MouseButton.LeftButton)
         app.processEvents()
         assert accessible.state().checked
         assert accessible.text(QAccessible.Text.Name) == "Switch to Light mode"
-        assert surround.grab().toImage().pixelColor(2, 2).name() == "#0f0f0f"
+        assert surround.grab().toImage().pixelColor(2, 2).name() == "#1a1923"
         assert tabs.currentIndex() == 0 and window.snapshot == before
         assert scroll.value() == (scroll.maximum() if at_bottom else position)
         assert edit.hasFocus() and edit.selectedText() == "Selected"
@@ -94,13 +136,15 @@ def test_shared_switch_changes_appearance_in_place_at_minimum_size(anchor):
         assert switch.hasFocus()
         assert not accessible.state().checked
         assert accessible.text(QAccessible.Text.Name) == "Switch to Dark mode"
-        assert surround.grab().toImage().pixelColor(2, 2).name() == "#f6f6f6"
+        assert surround.grab().toImage().pixelColor(2, 2).name() == "#ffffff"
         assert tabs.currentIndex() == 0 and window.snapshot == before
         assert scroll.value() == (scroll.maximum() if at_bottom else position)
     finally:
         window.shutdown()
         window.hide()
         window.deleteLater()
+        if font_id is not None:
+            QFontDatabase.removeApplicationFont(font_id)
 
 
 def test_switch_keeps_active_inspection_and_completed_findings():
@@ -151,7 +195,7 @@ def test_switch_keeps_active_inspection_and_completed_findings():
         until(app, lambda: window.snapshot.reviewed is not None)
         completed = window.snapshot
         findings = window_text(window)
-        assert "Inspection completed" in findings
+        assert "No warnings" in findings
 
         switch.click()
         assert not switch.isChecked()
@@ -167,8 +211,8 @@ def test_switch_keeps_active_inspection_and_completed_findings():
 @pytest.mark.parametrize(
     "outcome,title",
     [
-        ("clean", "ready for review"),
-        ("warnings", "source warnings"),
+        ("clean", "No warnings"),
+        ("warnings", "Source warnings"),
         ("refused", "Inspection could not continue"),
         ("failed", "Inspection could not complete"),
     ],
@@ -222,6 +266,22 @@ def test_injected_safe_outcomes_and_async_picker_cancellation(outcome, title):
     until(app, lambda: window.snapshot.result is not None)
     displayed = window_text(window)
     assert title in displayed
+    if outcome in ("clean", "warnings"):
+        status = next(
+            widget
+            for widget in window.findChildren(QLabel)
+            if widget.isVisible() and widget.text() == title
+        )
+        assert status.accessibleName() == (
+            "Inspection completed — ready for review"
+            if outcome == "clean"
+            else "Inspection completed — source warnings"
+        )
+        pending = control(window, QPushButton, "Pending checks")
+        assert pending.isVisible() and not pending.isChecked()
+        pending.click()
+        displayed = window_text(window)
+        assert "checking the generated vault" in displayed
     assert "Actual notes: unavailable" in displayed
     retained = window.snapshot.result
     window.choose_source()

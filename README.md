@@ -39,10 +39,14 @@ checkout-bound launcher:
 .\.venv\Scripts\python.exe tools\build_ui.py
 ```
 
-Double-click **build/ui/Start brz2obsidian.cmd**, choose a BRZ archive, then
-select **Inspect archive**. Inspection shows planned counts, unavailable actual
-counts, source limitations and pending checks. Diagnostic details are collapsed
-initially and remain available after the worker exits. The source is read-only. Standalone **Inspect** offers **Convert this archive**
+Double-click **build/ui/Start brz2obsidian.cmd**. In **Convert**, select
+**BRZ archive**, use **Browse…** to choose an export, then select **Inspect archive**.
+Inspection reads the source without changing it. The counts show what the converter
+plans to create. Expand **Pending checks** to see what remains to be verified.
+When the app groups source warnings, expand **Review affected files** to read the
+individual findings. **Diagnostic details** remains available after the worker exits.
+
+Standalone **Inspect** offers **Convert this archive**
 after a usable clean/warning inspection. This carries the source and reviewed
 findings into **Convert**, with destination validation still required. Switching
 tabs does not inspect or acknowledge warnings.
@@ -338,7 +342,7 @@ launching the converter. Keep the key out of command arguments and saved reports
 Requests are read-only and restricted to a local HTTP(S) origin; the converter
 does not scan ports or open a Brain for you.
 
-In the Windows app, choose **TheBrain local API**, enter the address, select
+In the Windows app, choose **Local API** under **Source**, enter the address, select
 **Refresh Brains**, then choose the Brain by name and full ID. Duplicate names
 remain separate choices. The app reads the key from its launch environment and
 has no key field. **Advanced API limits** exposes the options below.

@@ -60,7 +60,12 @@ def test_check_tab_async_selection_real_worker_clean_result_and_cancel_preserve_
     button(window, "Check vault").click()
     until(app, lambda: window.snapshot.result is not None)
     text = window_text(window)
-    assert "Check completed — no issues found" in text
+    status = next(
+        label
+        for label in window.findChildren(QLabel)
+        if label.isVisible() and label.text() == "No issues found"
+    )
+    assert status.accessibleName() == "Check completed — no issues found"
     assert "read-only" in text
     assert "Inventory files: 1" in text
     assert "Planned notes" not in text
@@ -78,7 +83,7 @@ def test_check_tab_async_selection_real_worker_clean_result_and_cancel_preserve_
 @pytest.mark.parametrize(
     "state, title",
     [
-        ("issues", "Check completed — issues found"),
+        ("issues", "Issues found"),
         ("failed", "Check could not complete"),
     ],
 )
@@ -109,6 +114,13 @@ def test_real_check_outcome_titles_findings_and_unavailable_counts(
     if state == "failed":
         assert "Inventory files: unavailable" in text
         assert "Check folder access" in text
+    else:
+        status = next(
+            label
+            for label in window.findChildren(QLabel)
+            if label.isVisible() and label.text() == title
+        )
+        assert status.accessibleName() == "Check completed — issues found"
     window.close()
     until(app, lambda: not window.isVisible())
     window.shutdown()
