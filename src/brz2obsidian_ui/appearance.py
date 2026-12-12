@@ -236,6 +236,7 @@ QToolButton#sourceSegment:hover:enabled, QPushButton#sourceSegment:hover:enabled
 QToolButton#sourceSegment:focus, QPushButton#sourceSegment:focus { border: 2px solid $accent; }
 QToolButton#sourceSegment:disabled, QPushButton#sourceSegment:disabled { color: $disabled_text; background: $disabled; border-color: $divider; }
 QFrame#sourceCard, QWidget#sourceCard, QWidget#updatePicker, QFrame#updatePicker { background: $field; border: 1px solid $field_border; border-radius: 9px; }
+QWidget#updatePicker > .QWidget { background: transparent; }
 QFrame#sourceCard[empty="true"], QWidget#sourceCard[empty="true"] { background: $faint; border: 1px dashed $field_border; }
 QLabel#sourceIcon, QLabel#updatePickerIcon, QLabel#updatePickerIconFile, QLabel#updatePickerIconFolder { background: $selection; border-radius: 8px; }
 QLabel#sourceName, QLabel#updatePickerTitle { font-weight: 600; }
